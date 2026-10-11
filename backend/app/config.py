@@ -1,17 +1,20 @@
 """Settings from environment variables. All secrets live only on the server."""
 from __future__ import annotations
 
+import base64
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    env: str = Field("dev", alias="APP_ENV")  # dev | test | prod
+    # dev | test | staging | prod. staging = hosted on the internet with real secrets but fake Play billing
+    # (personal/demo deployments before the app is on Google Play).
+    env: str = Field("dev", alias="APP_ENV")
     database_url: str = Field("postgresql+psycopg://postgres@127.0.0.1:5432/assistant", alias="DATABASE_URL")
 
     # auth
@@ -25,6 +28,9 @@ class Settings(BaseSettings):
     # AI
     openai_api_key: str | None = Field(None, alias="OPENAI_API_KEY")
     openai_base_url: str = Field("https://api.openai.com/v1", alias="OPENAI_BASE_URL")
+    # Use one model for every tier and purpose, overriding plans.json (e.g. a Claude model through Anthropic's
+    # OpenAI-compatible endpoint: OPENAI_BASE_URL=https://api.anthropic.com/v1, AI_MODEL=claude-haiku-4-5-20251001).
+    ai_model: str | None = Field(None, alias="AI_MODEL")
     llm_timeout_seconds: float = Field(60, alias="LLM_TIMEOUT_SECONDS")
     llm_max_tool_rounds: int = Field(8, alias="LLM_MAX_TOOL_ROUNDS")
     history_messages: int = Field(16, alias="HISTORY_MESSAGES")
@@ -49,9 +55,38 @@ class Settings(BaseSettings):
 
     enable_scheduler: bool = Field(False, alias="ENABLE_SCHEDULER")
 
+    # Comma-separated emails allowed to create accounts. Empty = anyone may sign up.
+    # Set this on a personal deployment so strangers can't register and spend your AI budget.
+    allowed_signup_emails: str = Field("", alias="ALLOWED_SIGNUP_EMAILS")
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg3(cls, v: str) -> str:
+        # Hosting providers hand out postgres:// or postgresql:// URLs; SQLAlchemy needs the psycopg (v3) driver named.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
+
+    @field_validator("token_encryption_key")
+    @classmethod
+    def _pad_fernet_key(cls, v: str) -> str:
+        # Accept keys pasted without their trailing "=" padding (some CLIs and dashboards strip it).
+        v = v.strip()
+        return v + "=" * (-len(v) % 4) if v else v
+
+    @property
+    def signup_allowlist(self) -> set[str]:
+        return {e.strip().lower() for e in self.allowed_signup_emails.split(",") if e.strip()}
+
     @property
     def is_prod(self) -> bool:
         return self.env == "prod"
+
+    @property
+    def is_hosted(self) -> bool:
+        """Reachable from the internet (staging or prod): real secrets required, API docs off."""
+        return self.env in ("staging", "prod")
 
     def validate_for_prod(self) -> list[str]:
         problems = []
@@ -61,6 +96,14 @@ class Settings(BaseSettings):
             problems.append("ACCOUNT_ID_HMAC_KEY must be set")
         if not self.token_encryption_key:
             problems.append("TOKEN_ENCRYPTION_KEY must be set (Fernet key)")
+        else:
+            try:
+                if len(base64.urlsafe_b64decode(self.token_encryption_key)) != 32:
+                    raise ValueError
+            except ValueError:
+                problems.append("TOKEN_ENCRYPTION_KEY must be 32 bytes, URL-safe base64 (a Fernet key)")
+        if not self.is_prod:
+            return problems
         if self.billing_mode != "google":
             problems.append("BILLING_MODE must be 'google' in production")
         if not (self.rtdn_audience or self.rtdn_shared_token):

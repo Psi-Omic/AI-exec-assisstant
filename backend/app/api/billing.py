@@ -66,7 +66,7 @@ def _verify_pubsub(authorization: str | None, token: str | None) -> None:
         if not token or not secrets.compare_digest(token, s.rtdn_shared_token):
             raise ApiError(401, "unauthenticated", "invalid token")
         return
-    if s.is_prod:
+    if s.is_hosted:
         raise ApiError(503, "not_configured", "RTDN authentication not configured")
 
 

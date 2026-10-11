@@ -1,8 +1,17 @@
 {
   "_comment": "Commercial configuration. Override with PLAN_CONFIG_PATH. Prices are NOT here: they always come from Google Play. Model names/prices must be checked against the provider before launch.",
-  "accepted_product_ids": ["pro_subscription"],
+  "accepted_product_ids": [
+    "pro_subscription"
+  ],
   "products": [
-    {"product_id": "pro_subscription", "base_plans": ["monthly", "annual"], "entitlement": "ENTITLEMENT_PRO"}
+    {
+      "product_id": "pro_subscription",
+      "base_plans": [
+        "monthly",
+        "annual"
+      ],
+      "entitlement": "ENTITLEMENT_PRO"
+    }
   ],
   "tiers": {
     "free": {
@@ -26,7 +35,11 @@
         "long_term_memory": false,
         "documents": false
       },
-      "models": {"chat": "gpt-4.1-mini", "routine": "gpt-4.1-mini", "summary": "gpt-4.1-mini"}
+      "models": {
+        "chat": "gpt-4.1-mini",
+        "routine": "gpt-4.1-mini",
+        "summary": "gpt-4.1-mini"
+      }
     },
     "pro": {
       "limits": {
@@ -49,12 +62,26 @@
         "long_term_memory": true,
         "documents": true
       },
-      "models": {"chat": "gpt-4.1-mini", "routine": "gpt-4.1", "summary": "gpt-4.1-mini"}
+      "models": {
+        "chat": "gpt-4.1-mini",
+        "routine": "gpt-4.1",
+        "summary": "gpt-4.1-mini"
+      }
     }
   },
   "model_prices_usd_per_million_tokens": {
-    "gpt-4.1": {"input": 2.0, "output": 8.0},
-    "gpt-4.1-mini": {"input": 0.4, "output": 1.6}
+    "gpt-4.1": {
+      "input": 2.0,
+      "output": 8.0
+    },
+    "gpt-4.1-mini": {
+      "input": 0.4,
+      "output": 1.6
+    },
+    "claude-haiku-4-5-20251001": {
+      "input": 1.0,
+      "output": 5.0
+    }
   },
   "paywall": {
     "title": "AI Executive Assistant Pro",

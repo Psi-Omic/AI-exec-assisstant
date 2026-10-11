@@ -37,6 +37,9 @@ def features(tier: str) -> dict:
 
 
 def model_for(tier: str, purpose: str) -> str:
+    from ..config import get_settings
+    if get_settings().ai_model:
+        return get_settings().ai_model
     models = plan_config()["tiers"][tier]["models"]
     return models.get(purpose) or models["chat"]
 

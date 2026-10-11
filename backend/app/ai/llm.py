@@ -43,8 +43,12 @@ class OpenAIClient:
         except httpx.HTTPError as exc:
             raise LLMUnavailable(f"network error: {type(exc).__name__}") from exc
         if r.status_code >= 400:
-            # never echo the key; the provider's message is safe to log without it
-            raise LLMUnavailable(f"provider returned HTTP {r.status_code}")
+            # never echo the key; the provider's own error message is safe to log and helps diagnose config mistakes
+            try:
+                detail = str((r.json().get("error") or {}).get("message", ""))[:200]
+            except ValueError:
+                detail = ""
+            raise LLMUnavailable(f"provider returned HTTP {r.status_code}: {detail}".rstrip(": "))
         data = r.json()
         msg = data["choices"][0]["message"]
         usage = data.get("usage") or {}

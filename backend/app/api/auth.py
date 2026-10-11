@@ -52,6 +52,9 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     except preferences.PreferenceError:
         tz = "UTC"
     email = body.email.strip().lower()
+    allow = get_settings().signup_allowlist
+    if allow and email not in allow:
+        raise ApiError(403, "signup_closed", "Sign-ups are closed on this server.")
     if db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise ApiError(409, "email_taken", "An account with this email already exists. Sign in instead.")
     import uuid

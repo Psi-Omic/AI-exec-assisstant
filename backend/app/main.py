@@ -59,12 +59,12 @@ class MethodOverride:
 
 def create_app() -> FastAPI:
     s = get_settings()
-    if s.is_prod:
+    if s.is_hosted:
         problems = s.validate_for_prod()
         if problems:
-            raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+            raise RuntimeError(f"Refusing to start with APP_ENV={s.env}: " + "; ".join(problems))
     app = FastAPI(title="AI Executive Assistant API", version="1.0.0",
-                  docs_url=None if s.is_prod else "/docs", redoc_url=None)
+                  docs_url=None if s.is_hosted else "/docs", redoc_url=None)
     app.add_middleware(MethodOverride)
     log = logging.getLogger("app.http")
 

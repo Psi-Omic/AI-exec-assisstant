@@ -6,9 +6,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY migrations ./migrations
-COPY alembic.ini .
+COPY alembic.ini start.sh ./
 USER app
 EXPOSE 8000
-# migrations run as a separate release step (see infra/deployment/README.md)
-# --no-access-log: our JSON request log omits IPs and query strings; uvicorn's access log would include them
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*", "--no-access-log"]
+# Listens on $PORT (default 8000). Migrations run as a separate release step unless MIGRATE_ON_START=true
+# (see infra/deployment/README.md).
+CMD ["sh", "/srv/start.sh"]
