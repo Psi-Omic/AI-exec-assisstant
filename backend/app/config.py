@@ -1,0 +1,73 @@
+"""Settings from environment variables. All secrets live only on the server."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: str = Field("dev", alias="APP_ENV")  # dev | test | prod
+    database_url: str = Field("postgresql+psycopg://postgres@127.0.0.1:5432/assistant", alias="DATABASE_URL")
+
+    # auth
+    jwt_secret: str = Field("dev-only-change-me-dev-only-change-me", alias="JWT_SECRET")
+    access_token_minutes: int = Field(15, alias="ACCESS_TOKEN_MINUTES")
+    refresh_token_days: int = Field(60, alias="REFRESH_TOKEN_DAYS")
+    account_id_hmac_key: str = Field("dev-only-obfuscation-key", alias="ACCOUNT_ID_HMAC_KEY")
+    # Fernet key used to encrypt stored Play purchase tokens (generate with Fernet.generate_key())
+    token_encryption_key: str = Field("", alias="TOKEN_ENCRYPTION_KEY")
+
+    # AI
+    openai_api_key: str | None = Field(None, alias="OPENAI_API_KEY")
+    openai_base_url: str = Field("https://api.openai.com/v1", alias="OPENAI_BASE_URL")
+    llm_timeout_seconds: float = Field(60, alias="LLM_TIMEOUT_SECONDS")
+    llm_max_tool_rounds: int = Field(8, alias="LLM_MAX_TOOL_ROUNDS")
+    history_messages: int = Field(16, alias="HISTORY_MESSAGES")
+    summarize_after_messages: int = Field(40, alias="SUMMARIZE_AFTER_MESSAGES")
+
+    # plans / limits
+    plan_config_path: Path | None = Field(None, alias="PLAN_CONFIG_PATH")
+    entitlement_stale_grace_hours: int = Field(24, alias="ENTITLEMENT_STALE_GRACE_HOURS")
+
+    # Google Play
+    billing_mode: str = Field("fake", alias="BILLING_MODE")  # google | fake
+    play_package_name: str = Field("app.execassist", alias="PLAY_PACKAGE_NAME")
+    play_service_account_file: Path | None = Field(None, alias="PLAY_SERVICE_ACCOUNT_FILE")
+    rtdn_audience: str | None = Field(None, alias="RTDN_AUDIENCE")
+    rtdn_service_account_email: str | None = Field(None, alias="RTDN_SERVICE_ACCOUNT_EMAIL")
+    rtdn_shared_token: str | None = Field(None, alias="RTDN_SHARED_TOKEN")
+
+    # abuse controls
+    auth_rate_per_minute: int = Field(10, alias="AUTH_RATE_PER_MINUTE")
+    ai_rate_per_minute: int = Field(12, alias="AI_RATE_PER_MINUTE")
+    api_rate_per_minute: int = Field(240, alias="API_RATE_PER_MINUTE")
+
+    enable_scheduler: bool = Field(False, alias="ENABLE_SCHEDULER")
+
+    @property
+    def is_prod(self) -> bool:
+        return self.env == "prod"
+
+    def validate_for_prod(self) -> list[str]:
+        problems = []
+        if "dev-only" in self.jwt_secret or len(self.jwt_secret) < 32:
+            problems.append("JWT_SECRET must be a random value of 32+ characters")
+        if "dev-only" in self.account_id_hmac_key:
+            problems.append("ACCOUNT_ID_HMAC_KEY must be set")
+        if not self.token_encryption_key:
+            problems.append("TOKEN_ENCRYPTION_KEY must be set (Fernet key)")
+        if self.billing_mode != "google":
+            problems.append("BILLING_MODE must be 'google' in production")
+        if not (self.rtdn_audience or self.rtdn_shared_token):
+            problems.append("Set RTDN_AUDIENCE (preferred) or RTDN_SHARED_TOKEN to authenticate Play notifications")
+        return problems
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

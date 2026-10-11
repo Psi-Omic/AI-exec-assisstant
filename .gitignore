@@ -1,0 +1,18 @@
+# secrets
+.env
+*.jks
+*.keystore
+secrets/
+play-service-account*.json
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# android / gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/

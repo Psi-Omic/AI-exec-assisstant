@@ -1,0 +1,118 @@
+"""Morning / evening state machines, persisted per user in conversation_state.
+
+  idle
+  morning:  awaiting_goals -> plan_proposed -> plan_confirmed
+  planning: plan_proposed -> plan_confirmed         (ad-hoc planning)
+  evening:  awaiting_review -> reschedule_proposed -> idle
+
+Opening messages are generated deterministically from stored data (no AI cost, no fabrication).
+"""
+from __future__ import annotations
+
+from datetime import date
+
+from sqlalchemy.orm import Session
+
+from ..models import ChatMessage, ConversationState, User
+from ..services import clock
+from ..services.audit import track
+from .service import PlanningService
+from .timeutil import fmt_date
+
+ACTIVE = {"morning", "evening", "planning"}
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+class Workflows:
+    def __init__(self, db: Session, user: User):
+        self.db, self.user = db, user
+
+    def state(self) -> ConversationState:
+        st = self.db.get(ConversationState, self.user.id)
+        if st is None:
+            st = ConversationState(user_id=self.user.id, mode="idle", payload={})
+            self.db.add(st)
+            self.db.flush()
+        today = clock.now_in(self.user.timezone).date()
+        if st.mode in ACTIVE and st.day and st.day < today:
+            self.set(st, "idle", None, None, {})
+        return st
+
+    def set(self, st: ConversationState, mode: str, phase: str | None, day: date | None, payload: dict | None = None):
+        st.mode, st.phase, st.day = mode, phase, day
+        st.payload = payload if payload is not None else st.payload
+        self.db.flush()
+
+    def say(self, text: str) -> str:
+        self.db.add(ChatMessage(user_id=self.user.id, role="assistant", content=text, visible=True))
+        return text
+
+    def morning_text(self, d: date) -> str:
+        snap = PlanningService(self.db, self.user).get_today(d)
+        c = snap["counts"]
+        parts = [f"Good morning. You have {plural(c['open'], 'open task')}"
+                 + (f" ({c['overdue']} overdue)" if c["overdue"] else "")
+                 + f", {plural(c['meetings'], 'meeting')} today and {plural(c['due_this_week'], 'deadline')} in the next 7 days."]
+        if snap["calendar"]["last_synced"] is None:
+            parts.append("(Your calendar hasn't synced yet, so meetings may be missing.)")
+        evs = [e for e in snap["calendar"]["events"] if not e["all_day"]]
+        if evs:
+            parts.append("Meetings: " + "; ".join(f"{e['start'][11:16]} {e['title']}" for e in evs[:5]))
+        urgent = snap["overdue"] + [t for t in snap["due_within_7_days"] if t not in snap["overdue"]]
+        if urgent:
+            parts.append("Deadlines: " + "; ".join(
+                f"{t['title']} ({'overdue, ' if t in snap['overdue'] else ''}due {fmt_date(date.fromisoformat(t['deadline']))}) [{t['ref']}]"
+                for t in urgent[:4]))
+        if snap["blocked"]:
+            parts.append("Blocked: " + "; ".join(f"{t['title']} [{t['ref']}]" for t in snap["blocked"][:3]))
+        if snap.get("conflicts"):
+            parts.append("Calendar conflicts: " + "; ".join(f"{x['a']} overlaps {x['b']}" for x in snap["conflicts"][:3]))
+        parts.append("What would you like to accomplish today?")
+        return "\n".join(parts)
+
+    def start_morning(self, d: date | None = None) -> str:
+        d = d or clock.now_in(self.user.timezone).date()
+        text = self.morning_text(d)
+        self.set(self.state(), "morning", "awaiting_goals", d, {})
+        track(self.db, self.user.id, "morning_plan_started")
+        return self.say(text)
+
+    def start_evening(self, d: date | None = None) -> str:
+        d = d or clock.now_in(self.user.timezone).date()
+        ps = PlanningService(self.db, self.user)
+        planned = ps.unfinished_for_day(d)
+        if planned:
+            names = [t.title for t in planned[:4]]
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            text = (f"Evening review: how did {listed} go?\nTell me what you completed, what's partly done (roughly what %), "
+                    "what you didn't start or dropped, anything that blocked you, and what should move to tomorrow.")
+        else:
+            text = "Evening review: nothing was formally planned today. What did you get done, what's blocked, and what changed?"
+        self.set(self.state(), "evening", "awaiting_review", d, {"review_tasks": [ps.tasks.ref(t) for t in planned]})
+        return self.say(text)
+
+    def guidance(self, st: ConversationState) -> str:
+        if st.mode == "morning" and st.phase == "awaiting_goals":
+            return ("MORNING PLANNING - the user is replying to the morning check-in. Map what they want to do to existing "
+                    "task refs (search_tasks; create_task only for genuinely new work). If they did not say how long, use the "
+                    "estimate or ask. Include measurable targets. Then call propose_daily_plan and present the blocks with times. "
+                    "If over capacity, say so and ask what should move. Ask before changing any deadline or priority.")
+        if st.phase == "plan_proposed":
+            blocks = "; ".join(f"{b.get('task_ref')} {b['start'][11:16]}-{b['end'][11:16]}"
+                               for b in (st.payload.get("proposed_plan") or {}).get("blocks", []))
+            return (f"A DAILY PLAN IS AWAITING CONFIRMATION: {blocks or '(no blocks)'}. If the user agrees, call "
+                    "confirm_daily_plan. If they want changes, call propose_daily_plan again.")
+        if st.phase == "plan_confirmed":
+            return "Today's plan is confirmed. Help with updates; re-plan with propose_daily_plan if asked."
+        if st.mode == "evening" and st.phase == "awaiting_review":
+            return ("EVENING REVIEW - planned tasks under review: " + (", ".join(st.payload.get("review_tasks", [])) or "none")
+                    + ". Convert the reply into ONE record_evening_review call (completed / partial with % / not_started / "
+                    "blocked / cancelled, effort, blocker, next action). Ask only if something essential is ambiguous. "
+                    "Use the user's own words for percentages ('halfway' = 50).")
+        if st.phase == "reschedule_proposed":
+            return ("RESCHEDULE PROPOSED - offer to move unfinished work to the suggested date; call apply_reschedule only "
+                    "after the user agrees. Never change hard deadlines here.")
+        return ""

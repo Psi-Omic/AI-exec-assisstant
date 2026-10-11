@@ -1,0 +1,32 @@
+# Local development stack: PostgreSQL + API (fake Play billing, real OpenAI if OPENAI_API_KEY is set).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: assistant
+      POSTGRES_DB: assistant
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U assistant"]
+      interval: 3s
+      retries: 20
+  migrate:
+    build: ../../backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &env
+      DATABASE_URL: postgresql+psycopg://assistant:assistant@db:5432/assistant
+      APP_ENV: dev
+      BILLING_MODE: fake
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      db: {condition: service_healthy}
+  api:
+    build: ../../backend
+    environment: *env
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+volumes:
+  pgdata: {}

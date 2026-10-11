@@ -1,0 +1,74 @@
+{
+  "_comment": "Commercial configuration. Override with PLAN_CONFIG_PATH. Prices are NOT here: they always come from Google Play. Model names/prices must be checked against the provider before launch.",
+  "accepted_product_ids": ["pro_subscription"],
+  "products": [
+    {"product_id": "pro_subscription", "base_plans": ["monthly", "annual"], "entitlement": "ENTITLEMENT_PRO"}
+  ],
+  "tiers": {
+    "free": {
+      "limits": {
+        "active_tasks": 30,
+        "active_projects": 3,
+        "ai_messages_per_day": 10,
+        "ai_messages_per_month": 150,
+        "calendar_days_ahead": 1,
+        "plan_tasks_per_day": 3,
+        "active_reminders": 10
+      },
+      "features": {
+        "ai_chat": true,
+        "basic_planning": true,
+        "ai_routines": false,
+        "advanced_planning": false,
+        "meeting_brief": false,
+        "calendar_conflicts": false,
+        "weekly_review": false,
+        "long_term_memory": false,
+        "documents": false
+      },
+      "models": {"chat": "gpt-4.1-mini", "routine": "gpt-4.1-mini", "summary": "gpt-4.1-mini"}
+    },
+    "pro": {
+      "limits": {
+        "active_tasks": 2000,
+        "active_projects": 200,
+        "ai_messages_per_day": 200,
+        "ai_messages_per_month": 4000,
+        "calendar_days_ahead": 14,
+        "plan_tasks_per_day": 20,
+        "active_reminders": 500
+      },
+      "features": {
+        "ai_chat": true,
+        "basic_planning": true,
+        "ai_routines": true,
+        "advanced_planning": true,
+        "meeting_brief": true,
+        "calendar_conflicts": true,
+        "weekly_review": true,
+        "long_term_memory": true,
+        "documents": true
+      },
+      "models": {"chat": "gpt-4.1-mini", "routine": "gpt-4.1", "summary": "gpt-4.1-mini"}
+    }
+  },
+  "model_prices_usd_per_million_tokens": {
+    "gpt-4.1": {"input": 2.0, "output": 8.0},
+    "gpt-4.1-mini": {"input": 0.4, "output": 1.6}
+  },
+  "paywall": {
+    "title": "AI Executive Assistant Pro",
+    "benefits": [
+      "Advanced daily planning",
+      "Morning + evening AI routines",
+      "Meeting preparation briefs",
+      "Advanced calendar intelligence",
+      "Long-term assistant memory",
+      "Unlimited projects and tasks*"
+    ],
+    "footnote": "*Fair-use limits apply: 2,000 active tasks, 200 projects, 200 AI messages a day.",
+    "renewal_terms": "Subscriptions renew automatically at the end of each billing period until cancelled. Cancel any time in Google Play > Payments & subscriptions; you keep Pro until the end of the period you paid for.",
+    "terms_url": "https://example.com/terms",
+    "privacy_url": "https://example.com/privacy"
+  }
+}
