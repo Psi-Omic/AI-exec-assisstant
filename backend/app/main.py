@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .api import account, ai, auth, billing, calendar, notifications, tasks
+from .api import account, ai, auth, billing, calendar, notifications, public, tasks
 from .config import get_settings
 from .database.session import SessionLocal
 from .services.audit import request_id_var
@@ -115,7 +115,8 @@ def create_app() -> FastAPI:
         finally:
             db.close()
 
-    for r in (auth.router, account.router, tasks.router, calendar.router, ai.router, billing.router, notifications.router):
+    for r in (auth.router, account.router, tasks.router, calendar.router, ai.router, billing.router, notifications.router,
+              public.router):
         app.include_router(r)
 
     if s.enable_scheduler:

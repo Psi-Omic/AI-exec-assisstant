@@ -23,6 +23,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +60,19 @@ fun HomeScreen(
     val s by vm.state.collectAsStateWithLifecycle()
     var planning by remember { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
+    // The ViewModel outlives tab switches; retry automatically when coming back after a failed load.
+    LaunchedEffect(Unit) { if (vm.state.value.today == null && !vm.state.value.loading) vm.refresh() }
 
     if (s.loading) { Loading(); return }
     val today = s.today
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ErrorBanner(s.error, onDismiss = vm::dismiss, onUpgrade = onOpenPaywall, onRetry = { vm.refresh() })
         s.message?.let { Text(it, Modifier.padding(16.dp, 4.dp), color = MaterialTheme.colorScheme.primary) }
-        if (today == null) { EmptyState("Couldn't load today. Pull to retry."); return@Column }
+        if (today == null) {
+            EmptyState("Couldn't load today. The server may be waking up; try again in a moment.")
+            Button(onClick = { vm.refresh() }, modifier = Modifier.padding(16.dp, 4.dp)) { Text("Retry") }
+            return@Column
+        }
         Text("${today.weekday}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp))
         Text("${today.counts.open} open · ${today.counts.overdue} overdue · ${today.counts.meetings} meetings · " +
                 "${today.counts.dueThisWeek} due this week", style = MaterialTheme.typography.bodyMedium,

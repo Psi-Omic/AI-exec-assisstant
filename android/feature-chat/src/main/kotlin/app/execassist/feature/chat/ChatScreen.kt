@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -46,7 +49,7 @@ import kotlinx.coroutines.launch
 
 data class ChatState(
     val messages: List<ChatMessage> = emptyList(), val sending: Boolean = false, val error: Throwable? = null,
-    val quota: Quota? = null, val phase: String? = null,
+    val quota: Quota? = null, val phase: String? = null, val notice: String? = null,
 )
 
 class ChatViewModel(private val graph: AppGraph) : ViewModel() {
@@ -54,7 +57,11 @@ class ChatViewModel(private val graph: AppGraph) : ViewModel() {
     val state = _s.asStateFlow()
     private var local = -1L
 
-    init {
+    init { reload() }
+
+    /** Reload the conversation, e.g. after talking in voice mode. */
+    fun reload() {
+        if (_s.value.sending) return
         viewModelScope.launch {
             try { _s.update { it.copy(messages = io { graph.assistant.history() }) } } catch (e: Exception) { _s.update { it.copy(error = e) } }
         }
@@ -91,21 +98,31 @@ class ChatViewModel(private val graph: AppGraph) : ViewModel() {
         _s.update { it.copy(sending = false) }
     }
 
-    fun dismiss() = _s.update { it.copy(error = null) }
+    fun report(m: ChatMessage, reason: String) = viewModelScope.launch {
+        try {
+            io { graph.assistant.report(m.id, m.content, reason) }
+            _s.update { it.copy(notice = "Thanks - your report was sent.") }
+        } catch (e: Exception) { _s.update { it.copy(error = e) } }
+    }
+
+    fun dismiss() = _s.update { it.copy(error = null, notice = null) }
 }
 
 @Composable
-fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit) {
+fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit, onOpenVoice: () -> Unit = {}) {
     val graph = LocalAppGraph.current
     val vm: ChatViewModel = viewModel(factory = viewModelFactory { initializer { ChatViewModel(graph) } })
     val s by vm.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    LaunchedEffect(startRoutine) { if (startRoutine != null) vm.startRoutine(startRoutine) }
+    LaunchedEffect(startRoutine) { if (startRoutine != null) vm.startRoutine(startRoutine) else vm.reload() }
     LaunchedEffect(s.messages.size) { if (s.messages.isNotEmpty()) list.animateScrollToItem(s.messages.size - 1) }
+    var reporting by remember { mutableStateOf<ChatMessage?>(null) }
+    reporting?.let { m -> ReportDialog(onDismiss = { reporting = null }, onSend = { reason -> vm.report(m, reason); reporting = null }) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         ErrorBanner(s.error, onDismiss = vm::dismiss, onUpgrade = onOpenPaywall)
+        s.notice?.let { Text(it, Modifier.padding(16.dp, 4.dp), color = MaterialTheme.colorScheme.primary) }
         s.quota?.let { q ->
             Text("${q.remaining} of ${q.limit} AI messages left today", style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(16.dp, 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -116,25 +133,51 @@ fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit) {
                 Text("Tell me what you need to get done, e.g. \"Finish the export model by Friday, about 4 hours, and break " +
                         "it into data cleaning, modelling and validation.\"", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(s.messages, key = { it.id }) { m -> Bubble(m) }
+            items(s.messages, key = { it.id }) { m -> Bubble(m, onReport = { reporting = m }) }
         }
         if (s.sending) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(input, { input = it }, placeholder = { Text("Message your assistant") }, modifier = Modifier.weight(1f),
                 maxLines = 5)
-            Button(onClick = { vm.send(input); input = "" }, enabled = input.isNotBlank() && !s.sending,
+            if (input.isBlank()) Button(onClick = onOpenVoice, enabled = !s.sending, modifier = Modifier.padding(start = 8.dp)) { Text("Talk") }
+            else Button(onClick = { vm.send(input); input = "" }, enabled = !s.sending,
                 modifier = Modifier.padding(start = 8.dp)) { Text("Send") }
         }
     }
 }
 
 @Composable
-private fun Bubble(m: ChatMessage) {
+private fun Bubble(m: ChatMessage, onReport: () -> Unit) {
     val mine = m.role == "user"
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 320.dp)) {
-            Text(m.content, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+        Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 320.dp)) {
+                Text(m.content, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+            // Google Play requires a way to report AI-generated content from inside the app.
+            if (!mine) TextButton(onClick = onReport) {
+                Text("Report", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
+}
+
+@Composable
+private fun ReportDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    val reasons = listOf("offensive" to "Offensive or inappropriate", "harmful" to "Harmful or dangerous",
+        "inaccurate" to "Wrong or misleading", "other" to "Something else")
+    var chosen by remember { mutableStateOf("offensive") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Report this reply") },
+        text = {
+            Column {
+                reasons.forEach { (key, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == key, onClick = { chosen = key }); Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSend(chosen) }) { Text("Send report") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

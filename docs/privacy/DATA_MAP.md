@@ -15,7 +15,7 @@ This is derived from the code. Keep it in sync with `backend/app/models/entities
 | subscriptions | product/plan/state/expiry, order id, **encrypted** purchase token, token hash | yes |
 | billing_events | verification/RTDN outcomes with token hash (no raw token) | user link set to NULL (kept for billing reconciliation) |
 | usage_counters, ai_requests | counts, tokens, cost, latency, no content | yes |
-| audit_events | action, entity, changed fields before/after | yes |
+| audit_events | action, entity, changed fields before/after; reports of AI replies (reason + reported text) | yes |
 | analytics_events | event name + small non-content properties | yes (one anonymous `account_deleted` row is written) |
 | idempotency_keys | stored API responses for 7 days | yes |
 | Device: SharedPreferences "session" | access/refresh token encrypted with an Android Keystore AES-GCM key | cleared on sign-out/deletion; excluded from backup |
@@ -26,7 +26,7 @@ Server logs record method, path, status, latency and request id. They never reco
 
 - **Does your app collect or share any of the required user data types?** Yes.
 - **Is all user data encrypted in transit?** Yes (HTTPS only; cleartext is allowed in debug builds only).
-- **Can users request deletion?** Yes, in the app (Settings → Delete account). Also provide a web deletion URL, which Play requires.
+- **Can users request deletion?** Yes: in the app (Settings → Delete account) and on the web at `<PUBLIC_BASE_URL>/delete-account`.
 
 | Category → type | Collected | Shared* | Optional? | Purposes |
 |---|---|---|---|---|

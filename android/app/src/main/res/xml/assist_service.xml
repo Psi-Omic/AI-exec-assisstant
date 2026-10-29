@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Class names are the code package (app.execassist.app), not the application id. A typo here fails silently:
+     the app just doesn't appear in the digital-assistant picker. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="app.execassist.app.assist.AssistSessionService"
+    android:recognitionService="app.execassist.app.assist.ForwardingRecognitionService"
+    android:supportsAssist="true" />

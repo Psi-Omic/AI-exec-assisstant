@@ -1,9 +1,9 @@
 """AI usage metering and quotas (spec section 15). Periods reset at the user's local midnight / month start."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,13 @@ def _counter(db: Session, user: User, feature: str, period: str, start: date) ->
 
 def reserve_ai_message(db: Session, user: User) -> None:
     """Count one AI interaction against daily and monthly quotas, or raise 429 ai_limit_reached."""
+    from ..config import get_settings
+    cap = get_settings().ai_global_daily_calls
+    if cap > 0:
+        since = clock.utcnow() - timedelta(hours=24)
+        used = db.scalar(select(func.count()).select_from(AIRequest).where(AIRequest.created_at >= since)) or 0
+        if used >= cap:
+            raise ApiError(503, "ai_busy", "The assistant is at capacity right now. Please try again later.")
     tier = entitlements.tier_of(db, user)
     lim = limits(tier)
     caps = {"day": lim["ai_messages_per_day"], "month": lim["ai_messages_per_month"]}

@@ -93,7 +93,11 @@ def get_usage(user: User = Depends(current_user), db: Session = Depends(get_db))
 @router.get("/plans")
 def get_plans(user: User = Depends(current_user)):
     cfg = plan_config()
-    return {"products": cfg["products"], "paywall": cfg["paywall"],
+    paywall = dict(cfg["paywall"])
+    base = (get_settings().public_base_url or "").rstrip("/")
+    if base:  # the policy and terms pages are served by this backend (app/api/public.py)
+        paywall |= {"terms_url": f"{base}/terms", "privacy_url": f"{base}/privacy"}
+    return {"products": cfg["products"], "paywall": paywall,
             "free": {"features": features("free"), "limits": limits("free")},
             "pro": {"features": features("pro"), "limits": limits("pro")},
             "note": "Prices, billing periods and offers are shown from Google Play product details."}
@@ -122,22 +126,28 @@ def export_data(user: User = Depends(current_user), db: Session = Depends(get_db
             "subscriptions": rows(Subscription, "purchase_token_encrypted"), "audit_events": rows(AuditEvent)}
 
 
+def delete_user(db: Session, user: User, reason: str) -> bool:
+    """Delete the account and everything linked to it. Returns True if a Play subscription was still renewing."""
+    e = entitlements.current(db, user)
+    active_sub = e.entitlement == "ENTITLEMENT_PRO" and e.auto_renewing
+    revoke_all(db, user.id)
+    db.execute(delete(AnalyticsEvent).where(AnalyticsEvent.user_id == user.id))
+    db.delete(user)  # ON DELETE CASCADE removes tasks, logs, chats, subscriptions, audit rows, ...
+    db.flush()
+    audit(db, None, "account_deleted", "User", None, None, None, reason, actor="system")
+    db.add(AnalyticsEvent(user_id=None, name="account_deleted", properties={}))
+    db.commit()
+    return active_sub
+
+
 @router.delete("/me")
 def delete_account(body: DeleteIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Permanently deletes the account and all associated data (cascade). Google Play subscriptions are
     managed by Google; the response tells the user how to cancel so they are not charged again."""
     if not body.confirm or not verify_password(body.password, user.password_hash):
         raise ApiError(403, "confirmation_failed", "Password incorrect or deletion not confirmed.")
-    e = entitlements.current(db, user)
-    active_sub = e.entitlement == "ENTITLEMENT_PRO" and e.auto_renewing
-    revoke_all(db, user.id)
-    db.execute(delete(AnalyticsEvent).where(AnalyticsEvent.user_id == user.id))
     uid = user.id
-    db.delete(user)  # ON DELETE CASCADE removes tasks, logs, chats, subscriptions, audit rows, ...
-    db.flush()
-    audit(db, None, "account_deleted", "User", None, None, None, "user request", actor="system")
-    db.add(AnalyticsEvent(user_id=None, name="account_deleted", properties={}))
-    db.commit()
+    active_sub = delete_user(db, user, "user request")
     return {"status": "deleted", "user_id": str(uid),
             "subscription_notice": ("Your Google Play subscription is still active. Cancel it in Google Play > "
                                     "Payments & subscriptions to stop future charges.") if active_sub else None,

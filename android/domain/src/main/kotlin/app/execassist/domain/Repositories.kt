@@ -33,10 +33,13 @@ interface PlanningRepository {
 }
 
 interface AssistantRepository {
-    fun send(message: String): ChatReply
+    /** voice = spoken conversation: the server answers in a few short sentences without formatting. */
+    fun send(message: String, voice: Boolean = false): ChatReply
     fun history(limit: Int = 60): List<ChatMessage>
     fun startMorning(): ChatReply
     fun startEvening(): ChatReply
+    /** Report an assistant reply; reason is one of offensive, harmful, inaccurate, other. */
+    fun report(messageId: Long?, excerpt: String, reason: String)
 }
 
 interface CalendarRepository {

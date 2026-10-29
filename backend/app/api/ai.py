@@ -13,13 +13,22 @@ from ..database.session import get_db
 from ..models import ChatMessage, IdempotencyRecord, User
 from ..planning.workflows import Workflows
 from ..services import entitlements
-from ..services.audit import jsonable
+from ..services.audit import audit, jsonable
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 
+class ReportIn(BaseModel):
+    """Report an assistant reply (Google Play's AI-generated content policy requires in-app reporting)."""
+    reason: str = Field(..., pattern="^(offensive|harmful|inaccurate|other)$")
+    excerpt: str = Field(..., min_length=1, max_length=1000)
+    message_id: int | None = None
+    comment: str | None = Field(None, max_length=500)
+
+
 class ChatIn(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+    voice: bool = False  # spoken conversation: short replies without formatting
 
 
 @router.post("/chat")
@@ -30,7 +39,7 @@ def chat(body: ChatIn, user: User = Depends(current_user), db: Session = Depends
                                                         IdempotencyRecord.key == idempotency_key[:100]))
         if rec:
             return JSONResponse(rec.response, status_code=rec.status_code, headers={"Idempotent-Replay": "true"})
-    result = Orchestrator(db, user).chat(body.message)
+    result = Orchestrator(db, user).chat(body.message, voice=body.voice)
     if idempotency_key:
         import hashlib
         db.add(IdempotencyRecord(user_id=user.id, key=idempotency_key[:100], status_code=200, response=jsonable(result),
@@ -62,3 +71,16 @@ def messages(limit: int = Query(50, ge=1, le=200), user: User = Depends(current_
     rows = db.scalars(select(ChatMessage).where(ChatMessage.user_id == user.id, ChatMessage.visible.is_(True))
                       .order_by(ChatMessage.id.desc()).limit(limit)).all()
     return [{"id": r.id, "role": r.role, "content": r.content, "created_at": r.created_at.isoformat()} for r in reversed(rows)]
+
+
+@router.post("/report", status_code=201)
+def report(body: ReportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Stored as an audit event for the operator to review (query audit_events where action='ai_output_reported')."""
+    if body.message_id is not None:
+        owned = db.scalar(select(ChatMessage.id).where(ChatMessage.id == body.message_id, ChatMessage.user_id == user.id))
+        if owned is None:
+            body.message_id = None  # never link another user's message
+    audit(db, user.id, "ai_output_reported", "ChatMessage", body.message_id, None,
+          {"reason": body.reason, "excerpt": body.excerpt, "comment": body.comment}, "user report")
+    db.commit()
+    return {"status": "received"}

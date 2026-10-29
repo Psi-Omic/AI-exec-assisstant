@@ -81,12 +81,17 @@ class PlanningRepositoryImpl(private val api: ApiClient) : PlanningRepository {
 }
 
 class AssistantRepositoryImpl(private val api: ApiClient) : AssistantRepository {
-    override fun send(message: String) = Mapper.chatReply(J(api.post("/ai/chat", mapOf("message" to message),
+    override fun send(message: String, voice: Boolean) = Mapper.chatReply(J(api.post("/ai/chat",
+        if (voice) mapOf("message" to message, "voice" to true) else mapOf("message" to message),
         idempotencyKey = api.newIdempotencyKey())))
     override fun history(limit: Int) = list(api.get("/ai/messages", mapOf("limit" to limit))).map {
         ChatMessage((it.m["id"] as Number).toLong(), it.str("role"), it.str("content"), it.str("created_at")) }
     override fun startMorning() = Mapper.chatReply(J(api.post("/ai/morning-plan")))
     override fun startEvening() = Mapper.chatReply(J(api.post("/ai/evening-review")))
+    override fun report(messageId: Long?, excerpt: String, reason: String) {
+        api.post("/ai/report", mapOf("reason" to reason, "excerpt" to excerpt.take(1000),
+            "message_id" to messageId?.takeIf { it > 0 }).filterValues { it != null })
+    }
 }
 
 class CalendarRepositoryImpl(private val api: ApiClient) : CalendarRepository {

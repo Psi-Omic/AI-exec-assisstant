@@ -20,6 +20,10 @@ from .llm import LLMUnavailable, get_client
 
 log = logging.getLogger("app.ai")
 
+VOICE_STYLE = ("The user is talking to you by voice and your reply will be read aloud. Answer in one to three short "
+               "spoken sentences: no markdown, lists, symbols, task codes or URLs. Say dates like 'Friday the 9th'. "
+               "If you made changes, say what you did in a few words. Ask at most one question.")
+
 RULES = """You are the user's executive assistant inside a mobile app. You keep their projects, tasks, plans, progress
 and meetings accurate using ONLY the provided tools.
 
@@ -49,7 +53,7 @@ class Orchestrator:
         now = clock.now_in(self.user.timezone)
         days = ", ".join(f"{(now.date() + timedelta(days=i)):%a %Y-%m-%d}" for i in range(14))
         p = preferences.all_prefs(self.user)
-        lines = [RULES, f"Now: {now:%A %Y-%m-%d %H:%M} ({self.user.timezone}).", f"Next 14 days: {days}.",
+        lines = [RULES, *([VOICE_STYLE] if getattr(self, "voice", False) else []), f"Now: {now:%A %Y-%m-%d %H:%M} ({self.user.timezone}).", f"Next 14 days: {days}.",
                  f"Working hours {p['work_start']}-{p['work_end']}, lunch {p['lunch_start']}-{p['lunch_end']}, "
                  f"workdays {p['workdays']}.", f"User plan: {tier}."]
         projects = self.db.scalars(select(Project).where(Project.user_id == self.user.id, Project.status == "Active")
@@ -82,7 +86,8 @@ class Orchestrator:
         return m
 
     # -------------------------------------------------------------- chat
-    def chat(self, text: str, purpose: str = "chat") -> dict:
+    def chat(self, text: str, purpose: str = "chat", voice: bool = False) -> dict:
+        self.voice = voice
         text = (text or "").strip()
         if not text:
             raise ApiError(422, "empty_message", "Message is empty.")

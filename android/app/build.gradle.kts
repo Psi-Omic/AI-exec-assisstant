@@ -17,7 +17,6 @@ android {
         targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = "1.0.0"
-        buildConfigField("String", "PRIVACY_URL", "\"https://example.com/privacy\"")
     }
 
     signingConfigs {
@@ -37,6 +36,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
+            buildConfigField("String", "PRIVACY_URL", "\"$debugApiBaseUrl/privacy\"")
             manifestPlaceholders["cleartext"] = "true"
         }
         release {
@@ -44,6 +44,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+            buildConfigField("String", "PRIVACY_URL", "\"$apiBaseUrl/privacy\"")
             manifestPlaceholders["cleartext"] = "false"
             if (System.getenv("RELEASE_KEYSTORE_FILE") != null) signingConfig = signingConfigs.getByName("release")
         }

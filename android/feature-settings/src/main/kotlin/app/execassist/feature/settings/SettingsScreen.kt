@@ -144,6 +144,13 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
             TextButton(onClick = onRequestNotifications) { Text("Allow notifications on this phone") }
         }
 
+        SectionCard("Voice assistant") {
+            Text("Make Exec Assistant your phone's assistant to start talking to it with the assistant gesture " +
+                    "(long-press the power or home button on most phones). In the screen that opens, choose " +
+                    "Digital assistant app, then Exec Assistant. You can also long-press the app icon and tap Talk.")
+            TextButton(onClick = { openAssistantSettings(context) }) { Text("Set as phone's assistant") }
+        }
+
         SectionCard("Calendar") {
             Text(if (calendarConnected) "Your phone's calendars are connected (read-only)." else
                 "Not connected. Connect to plan around meetings and get meeting reminders.")
@@ -195,4 +202,14 @@ private fun PrefRow(label: String, value: String, onClick: () -> Unit) {
         Row { Text(label, Modifier.weight(1f)); Text(value, fontWeight = FontWeight.Medium) }
     }
     HorizontalDivider()
+}
+
+/** Android has no in-app prompt for the assistant role, so open the closest settings screen the phone offers. */
+private fun openAssistantSettings(context: android.content.Context) {
+    val candidates = listOf(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS,
+        android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, android.provider.Settings.ACTION_SETTINGS)
+    for (action in candidates) {
+        try { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
+        catch (_: android.content.ActivityNotFoundException) { }
+    }
 }

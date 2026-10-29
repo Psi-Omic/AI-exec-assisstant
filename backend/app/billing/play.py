@@ -30,11 +30,14 @@ class PlayClient(Protocol):
 
 
 class GooglePlayClient:
-    def __init__(self, package_name: str, service_account_file: str):
+    def __init__(self, package_name: str, service_account_file: str | None = None, service_account_info: dict | None = None):
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2 import service_account
 
-        creds = service_account.Credentials.from_service_account_file(service_account_file, scopes=[SCOPE])
+        if service_account_info is not None:
+            creds = service_account.Credentials.from_service_account_info(service_account_info, scopes=[SCOPE])
+        else:
+            creds = service_account.Credentials.from_service_account_file(service_account_file, scopes=[SCOPE])
         self.session = AuthorizedSession(creds)
         self.package = package_name
 
@@ -92,14 +95,31 @@ class FakePlayClient:
 _client: PlayClient | None = None
 
 
+def parse_service_account(value: str) -> dict:
+    """Accept the key file's JSON as-is, or base64-encoded (easier to paste into some dashboards)."""
+    import base64
+    import json
+
+    v = value.strip()
+    if not v.startswith("{"):
+        v = base64.b64decode(v).decode()
+    info = json.loads(v)
+    if info.get("type") != "service_account" or "private_key" not in info:
+        raise ValueError("PLAY_SERVICE_ACCOUNT_JSON is not a service account key")
+    return info
+
+
 def get_play_client() -> PlayClient:
     global _client
     if _client is None:
         s = get_settings()
         if s.billing_mode == "google":
-            if not s.play_service_account_file:
-                raise RuntimeError("PLAY_SERVICE_ACCOUNT_FILE is required when BILLING_MODE=google")
-            _client = GooglePlayClient(s.play_package_name, str(s.play_service_account_file))
+            if s.play_service_account_json:
+                _client = GooglePlayClient(s.play_package_name, service_account_info=parse_service_account(s.play_service_account_json))
+            elif s.play_service_account_file:
+                _client = GooglePlayClient(s.play_package_name, str(s.play_service_account_file))
+            else:
+                raise RuntimeError("PLAY_SERVICE_ACCOUNT_JSON or PLAY_SERVICE_ACCOUNT_FILE is required when BILLING_MODE=google")
         else:
             _client = FakePlayClient()
     return _client

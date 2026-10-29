@@ -42,6 +42,7 @@ import app.execassist.feature.auth.AuthScreen
 import app.execassist.feature.auth.IntroScreen
 import app.execassist.feature.calendar.MeetingsScreen
 import app.execassist.feature.chat.ChatScreen
+import app.execassist.feature.chat.VoiceScreen
 import app.execassist.feature.home.HomeScreen
 import app.execassist.feature.settings.SettingsScreen
 import app.execassist.feature.subscription.PaywallScreen
@@ -105,12 +106,13 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
     }
     LaunchedEffect(openRequest) {
         if (openRequest == "chat") nav.navigate("chat") { launchSingleTop = true }
+        if (openRequest == "voice") nav.navigate("voice") { launchSingleTop = true }
         if (openRequest != null) consumed()
     }
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     Scaffold(bottomBar = {
-        if (route != "paywall") NavigationBar {
+        if (route != "paywall" && route != "voice") NavigationBar {
             TABS.forEach { t ->
                 NavigationBarItem(selected = route?.startsWith(t.route) == true, onClick = { nav.goTab(t.route) },
                     icon = {}, label = { Text(t.label) })
@@ -143,7 +145,12 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
                 }
                 composable("chat?routine={routine}", arguments = listOf(navArgument("routine") {
                     type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
-                    ChatScreen(startRoutine = e.arguments?.getString("routine"), onOpenPaywall = { nav.navigate("paywall") })
+                    ChatScreen(startRoutine = e.arguments?.getString("routine"), onOpenPaywall = { nav.navigate("paywall") },
+                        onOpenVoice = { nav.navigate("voice") })
+                }
+                composable("voice") {
+                    VoiceScreen(onClose = { nav.popBackStack() },
+                        onType = { nav.navigate("chat") { popUpTo("voice") { inclusive = true }; launchSingleTop = true } })
                 }
                 composable("meetings") { MeetingsScreen(onOpenPaywall = { nav.navigate("paywall") }, onConnectCalendar = connectCalendar) }
                 composable("settings") {

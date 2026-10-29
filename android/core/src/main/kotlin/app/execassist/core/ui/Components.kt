@@ -61,7 +61,7 @@ fun ErrorBanner(error: Throwable?, onDismiss: () -> Unit, onUpgrade: (() -> Unit
                 color = MaterialTheme.colorScheme.onErrorContainer)
             Row {
                 if (upgradable && onUpgrade != null) TextButton(onClick = onUpgrade) { Text("See Pro") }
-                if (onRetry != null && app?.isOffline == true) TextButton(onClick = onRetry) { Text("Retry") }
+                if (onRetry != null && !upgradable) TextButton(onClick = onRetry) { Text("Retry") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("Dismiss") }
             }

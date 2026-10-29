@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     billing_mode: str = Field("fake", alias="BILLING_MODE")  # google | fake
     play_package_name: str = Field("app.execassist", alias="PLAY_PACKAGE_NAME")
     play_service_account_file: Path | None = Field(None, alias="PLAY_SERVICE_ACCOUNT_FILE")
+    # Alternative to the file: the service account key JSON itself (raw or base64) in an environment variable.
+    play_service_account_json: str | None = Field(None, alias="PLAY_SERVICE_ACCOUNT_JSON")
     rtdn_audience: str | None = Field(None, alias="RTDN_AUDIENCE")
     rtdn_service_account_email: str | None = Field(None, alias="RTDN_SERVICE_ACCOUNT_EMAIL")
     rtdn_shared_token: str | None = Field(None, alias="RTDN_SHARED_TOKEN")
@@ -54,6 +56,14 @@ class Settings(BaseSettings):
     api_rate_per_minute: int = Field(240, alias="API_RATE_PER_MINUTE")
 
     enable_scheduler: bool = Field(False, alias="ENABLE_SCHEDULER")
+
+    # Safety net for the AI bill: max LLM calls across ALL users in any rolling 24 hours (0 = no global cap).
+    ai_global_daily_calls: int = Field(0, alias="AI_GLOBAL_DAILY_CALLS")
+
+    # Public web pages (privacy policy, terms, account deletion) served by this backend.
+    public_base_url: str | None = Field(None, alias="PUBLIC_BASE_URL")  # e.g. https://your-service.onrender.com
+    operator_name: str = Field("", alias="OPERATOR_NAME")  # who runs the service, shown in the policy
+    contact_email: str = Field("", alias="CONTACT_EMAIL")  # privacy / support contact
 
     # Comma-separated emails allowed to create accounts. Empty = anyone may sign up.
     # Set this on a personal deployment so strangers can't register and spend your AI budget.
@@ -106,6 +116,10 @@ class Settings(BaseSettings):
             return problems
         if self.billing_mode != "google":
             problems.append("BILLING_MODE must be 'google' in production")
+        elif not (self.play_service_account_file or self.play_service_account_json):
+            problems.append("Set PLAY_SERVICE_ACCOUNT_JSON (or PLAY_SERVICE_ACCOUNT_FILE) for Google Play verification")
+        if not self.contact_email or not self.public_base_url:
+            problems.append("Set CONTACT_EMAIL and PUBLIC_BASE_URL (used by the privacy policy and paywall links)")
         if not (self.rtdn_audience or self.rtdn_shared_token):
             problems.append("Set RTDN_AUDIENCE (preferred) or RTDN_SHARED_TOKEN to authenticate Play notifications")
         return problems

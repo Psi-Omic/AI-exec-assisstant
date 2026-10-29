@@ -1,6 +1,10 @@
 package app.execassist.app
 
 import android.app.Application
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import app.execassist.app.notifications.Notifier
 import app.execassist.app.notifications.WorkScheduler
@@ -45,8 +49,21 @@ class AssistantApplication : Application(), AppGraph {
         billing = PlayBillingManager(this, data.subscriptions, appScope)
         background = WorkScheduler(this)
         Notifier.createChannels(this)
+        addTalkShortcut()
         _signedIn.value = data.auth.isSignedIn()
         if (_signedIn.value) background.scheduleAll()
+    }
+
+    /** Long-press the app icon (or drag the shortcut to the home screen) to jump straight into voice mode. */
+    private fun addTalkShortcut() {
+        val sm = getSystemService(ShortcutManager::class.java) ?: return
+        val talk = ShortcutInfo.Builder(this, "talk")
+            .setShortLabel("Talk")
+            .setLongLabel("Talk to your assistant")
+            .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+            .setIntent(Intent(this, VoiceActivity::class.java).setAction(VoiceActivity.ACTION_VOICE))
+            .build()
+        runCatching { sm.dynamicShortcuts = listOf(talk) }
     }
 
     override fun onSignedIn() {
