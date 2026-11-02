@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.core.app.NotificationManagerCompat
+import app.execassist.app.notifications.Notifier
 import app.execassist.core.LocalAppGraph
 import app.execassist.core.ui.AppTheme
 import app.execassist.feature.chat.VoiceScreen
@@ -29,8 +31,7 @@ class VoiceActivity : ComponentActivity() {
             return
         }
         val briefing = intent?.getBooleanExtra(EXTRA_BRIEFING, false) == true
-        if (briefing) androidx.core.app.NotificationManagerCompat.from(this).cancel(
-            app.execassist.app.notifications.Notifier.ID_ROUTINE)
+        if (briefing) NotificationManagerCompat.from(this).cancel(Notifier.ID_ROUTINE)
         enableEdgeToEdge()
         setContent {
             AppTheme {
