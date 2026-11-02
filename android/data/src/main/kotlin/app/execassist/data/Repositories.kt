@@ -88,6 +88,8 @@ class AssistantRepositoryImpl(private val api: ApiClient) : AssistantRepository 
         ChatMessage((it.m["id"] as Number).toLong(), it.str("role"), it.str("content"), it.str("created_at")) }
     override fun startMorning() = Mapper.chatReply(J(api.post("/ai/morning-plan")))
     override fun startEvening() = Mapper.chatReply(J(api.post("/ai/evening-review")))
+    override fun briefing() = Mapper.chatReply(J(api.post("/ai/briefing")))
+    override fun check(): AiCheck = J(api.get("/ai/check")).let { AiCheck(it.str("ai"), it.str("model"), it.str("message")) }
     override fun report(messageId: Long?, excerpt: String, reason: String) {
         api.post("/ai/report", mapOf("reason" to reason, "excerpt" to excerpt.take(1000),
             "message_id" to messageId?.takeIf { it > 0 }).filterValues { it != null })
@@ -153,6 +155,13 @@ class AccountRepositoryImpl(private val api: ApiClient, private val tokens: Toke
     }
 
     override fun exportData(): String = Json.stringify(api.get("/me/export"))
+
+    private fun sheet(j: J) = GoogleSheetStatus(j.b("connected"), j.b("available") || j.b("connected"), j.s("email"),
+        j.s("sheet_url"), j.s("last_synced_at"), j.s("error"))
+    override fun googleStatus() = sheet(J(api.get("/google/status")))
+    override fun googleConnectLink(): String = J(api.post("/google/connect-link")).str("url")
+    override fun googleSyncNow() = sheet(J(api.post("/google/sync")))
+    override fun googleDisconnect() { api.delete("/google") }
 
     override fun deleteAccount(password: String): String? {
         val j = J(api.delete("/me", mapOf("password" to password, "confirm" to true)))

@@ -109,14 +109,20 @@ class ChatViewModel(private val graph: AppGraph) : ViewModel() {
 }
 
 @Composable
-fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit, onOpenVoice: () -> Unit = {}) {
+fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit, onOpenVoice: () -> Unit = {},
+               header: @Composable () -> Unit = {}) {
     val graph = LocalAppGraph.current
     val vm: ChatViewModel = viewModel(factory = viewModelFactory { initializer { ChatViewModel(graph) } })
     val s by vm.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     LaunchedEffect(startRoutine) { if (startRoutine != null) vm.startRoutine(startRoutine) else vm.reload() }
-    LaunchedEffect(s.messages.size) { if (s.messages.isNotEmpty()) list.animateScrollToItem(s.messages.size - 1) }
+    // Open on the summary and Talk button; only follow the conversation as new messages arrive.
+    var seen by remember { mutableStateOf(-1) }
+    LaunchedEffect(s.messages.size) {
+        if (seen >= 0 && s.messages.size > seen) list.animateScrollToItem(s.messages.size)
+        if (s.messages.isNotEmpty()) seen = s.messages.size
+    }
     var reporting by remember { mutableStateOf<ChatMessage?>(null) }
     reporting?.let { m -> ReportDialog(onDismiss = { reporting = null }, onSend = { reason -> vm.report(m, reason); reporting = null }) }
 
@@ -129,6 +135,7 @@ fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit, onOpenVoice: ()
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { header() }
             if (s.messages.isEmpty()) item {
                 Text("Tell me what you need to get done, e.g. \"Finish the export model by Friday, about 4 hours, and break " +
                         "it into data cleaning, modelling and validation.\"", color = MaterialTheme.colorScheme.onSurfaceVariant)

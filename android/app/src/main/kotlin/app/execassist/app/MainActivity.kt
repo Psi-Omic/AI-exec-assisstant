@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -44,6 +45,7 @@ import app.execassist.feature.calendar.MeetingsScreen
 import app.execassist.feature.chat.ChatScreen
 import app.execassist.feature.chat.VoiceScreen
 import app.execassist.feature.home.HomeScreen
+import app.execassist.feature.home.TodaySummary
 import app.execassist.feature.settings.SettingsScreen
 import app.execassist.feature.subscription.PaywallScreen
 import app.execassist.feature.tasks.TaskDetailScreen
@@ -75,8 +77,8 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class Tab(val route: String, val label: String)
-private val TABS = listOf(Tab("home", "Today"), Tab("tasks", "Tasks"), Tab("chat", "Assistant"),
-    Tab("meetings", "Meetings"), Tab("settings", "Settings"))
+// Assistant-first: everything starts from the assistant; tasks, meetings and planning open from its summary card.
+private val TABS = listOf(Tab("chat", "Assistant"), Tab("settings", "Settings"))
 
 @Composable
 private fun Root(openRequest: String?, consumed: () -> Unit) {
@@ -120,7 +122,7 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
         }
     }) { padding ->
         Box(Modifier.padding(padding)) {
-            NavHost(nav, startDestination = "home") {
+            NavHost(nav, startDestination = "chat?routine={routine}") {
                 composable("home") {
                     HomeScreen(
                         onOpenChat = { routine -> nav.navigate(if (routine != null) "chat?routine=$routine" else "chat") },
@@ -146,7 +148,22 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
                 composable("chat?routine={routine}", arguments = listOf(navArgument("routine") {
                     type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                     ChatScreen(startRoutine = e.arguments?.getString("routine"), onOpenPaywall = { nav.navigate("paywall") },
-                        onOpenVoice = { nav.navigate("voice") })
+                        onOpenVoice = { nav.navigate("voice") },
+                        header = {
+                            TodaySummary(onTalk = { nav.navigate("voice") }, onOpenTask = { nav.navigate("task/$it") },
+                                onOpenTasks = { nav.navigate("tasks") }, onOpenMeetings = { nav.navigate("meetings") },
+                                onOpenPlan = { nav.navigate("home") }, extra = {
+                                    if (!notificationsGranted) SectionCard("Morning wake-up") {
+                                        Text("Allow notifications so I can check in when you wake up and remind you " +
+                                                "of meetings and deadlines.")
+                                        Button(onClick = askNotifications) { Text("Allow notifications") }
+                                    }
+                                    if (!calendarGranted) SectionCard("Your meetings") {
+                                        Text("Connect your phone's calendar (read-only) so I know your meetings.")
+                                        Button(onClick = connectCalendar) { Text("Connect calendar") }
+                                    }
+                                })
+                        })
                 }
                 composable("voice") {
                     VoiceScreen(onClose = { nav.popBackStack() },
@@ -168,7 +185,7 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
 }
 
 private fun NavHostController.goTab(route: String) = navigate(route) {
-    popUpTo("home") { saveState = true }
+    popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true
 }

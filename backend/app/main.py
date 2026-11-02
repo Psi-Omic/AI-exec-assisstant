@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .api import account, ai, auth, billing, calendar, notifications, public, tasks
+from .api import account, ai, auth, billing, calendar, google, notifications, public, tasks
 from .config import get_settings
 from .database.session import SessionLocal
 from .services.audit import request_id_var
@@ -81,6 +81,12 @@ def create_app() -> FastAPI:
             # path only, never query strings (they can contain tokens)
             log.info("%s %s -> %s in %dms", request.method, request.url.path, response.status_code,
                      int((time.monotonic() - t0) * 1000))
+            # Something changed for a signed-in user: bring their Google Sheet log up to date in the background.
+            uid = getattr(request.state, "user_id", None)
+            if uid and request.method != "GET" and response.status_code < 400 \
+                    and not request.url.path.startswith(("/google", "/auth", "/notifications")):
+                from .google import sheets
+                sheets.schedule(uid)
             return response
         finally:
             request_id_var.reset(token)
@@ -116,7 +122,7 @@ def create_app() -> FastAPI:
             db.close()
 
     for r in (auth.router, account.router, tasks.router, calendar.router, ai.router, billing.router, notifications.router,
-              public.router):
+              google.router, public.router):
         app.include_router(r)
 
     if s.enable_scheduler:

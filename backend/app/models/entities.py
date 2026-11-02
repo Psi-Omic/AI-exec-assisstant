@@ -334,3 +334,17 @@ class IdempotencyRecord(Base):
     response: Mapped[dict | list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
+
+class GoogleConnection(Base):
+    """A user's link to their own Google Drive, used to keep a Google Sheet log (Tasks + Log tabs)."""
+    __tablename__ = "google_connections"
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDPK, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    google_email: Mapped[str | None] = mapped_column(String(320))
+    refresh_token_enc: Mapped[str] = mapped_column(Text, nullable=False)  # Fernet-encrypted
+    spreadsheet_id: Mapped[str | None] = mapped_column(String(200))
+    spreadsheet_url: Mapped[str | None] = mapped_column(String(500))
+    log_cursor: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last log row written
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

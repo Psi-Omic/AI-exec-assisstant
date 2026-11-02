@@ -162,3 +162,13 @@ class AppError(val code: String, override val message: String, val httpStatus: I
     val isProRequired get() = code == "pro_required"
     val isOffline get() = code == "offline"
 }
+
+
+/** The user's Google Sheet log (Tasks + Log tabs in their own Drive). */
+data class GoogleSheetStatus(val connected: Boolean, val available: Boolean, val email: String?, val sheetUrl: String?,
+                             val lastSyncedAt: String?, val error: String?)
+
+/** Result of Settings > Check assistant connection. ai: ok | not_configured | key_rejected | no_credit | ... */
+data class AiCheck(val ai: String, val model: String, val message: String) {
+    val ok get() = ai == "ok"
+}

@@ -28,13 +28,16 @@ class VoiceActivity : ComponentActivity() {
             finish()
             return
         }
+        val briefing = intent?.getBooleanExtra(EXTRA_BRIEFING, false) == true
+        if (briefing) androidx.core.app.NotificationManagerCompat.from(this).cancel(
+            app.execassist.app.notifications.Notifier.ID_ROUTINE)
         enableEdgeToEdge()
         setContent {
             AppTheme {
                 CompositionLocalProvider(LocalAppGraph provides app) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding()) {
-                            VoiceScreen(onClose = { finish() }, onType = {
+                            VoiceScreen(briefing = briefing, onClose = { finish() }, onType = {
                                 startActivity(Intent(this@VoiceActivity, MainActivity::class.java)
                                     .putExtra(MainActivity.EXTRA_OPEN, "chat")
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -47,5 +50,16 @@ class VoiceActivity : ComponentActivity() {
         }
     }
 
-    companion object { const val ACTION_VOICE = "app.execassist.action.VOICE" }
+    /** Opened again while already showing (e.g. "I'm up" tapped): restart with the new request. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
+    companion object {
+        const val ACTION_VOICE = "app.execassist.action.VOICE"
+        /** Start by reading out the wake-up briefing (from the morning "I'm up" notification). */
+        const val EXTRA_BRIEFING = "briefing"
+    }
 }

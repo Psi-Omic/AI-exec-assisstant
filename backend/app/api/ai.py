@@ -48,6 +48,23 @@ def chat(body: ChatIn, user: User = Depends(current_user), db: Session = Depends
     return result
 
 
+@router.post("/briefing")
+def briefing(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Wake-up briefing read aloud after "I'm up": open tasks, today's meetings, what's urgent. Built from stored data
+    (no model call, so it works on every plan and costs nothing). Pro users continue into the morning planning routine."""
+    from ..services import clock
+    wf = Workflows(db, user)
+    today = clock.now_in(user.timezone).date()
+    text = wf.spoken_briefing(today)
+    workflow = {"mode": "idle", "phase": None}
+    if entitlements.has_feature(db, user, "ai_routines"):
+        wf.set(wf.state(), "morning", "awaiting_goals", today, {})
+        workflow = {"mode": "morning", "phase": "awaiting_goals"}
+    db.add(ChatMessage(user_id=user.id, role="assistant", content=text, visible=True))
+    db.commit()
+    return {"reply": text, "tools_used": [], "workflow": workflow}
+
+
 @router.post("/morning-plan")
 def morning_plan(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Pro: start the AI morning routine. The opener is built from stored data (no model call)."""
@@ -84,3 +101,39 @@ def report(body: ReportIn, user: User = Depends(current_user), db: Session = Dep
           {"reason": body.reason, "excerpt": body.excerpt, "comment": body.comment}, "user report")
     db.commit()
     return {"status": "received"}
+
+
+@router.get("/check")
+def check(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Connection check for Settings: is the server's AI set up and working? Makes one tiny model call.
+    Says what is wrong in plain words (never the key itself) so a broken setup is easy to fix."""
+    from ..ai.llm import LLMUnavailable, get_client
+    from ..config import get_settings
+    from ..security.ratelimit import limiter
+    from ..services.plans import model_for
+
+    limiter.check(f"aicheck:{user.id}", 3)
+    model = model_for(entitlements.tier_of(db, user), "chat")
+    client = get_client()
+    if client is None:
+        return {"server": "ok", "ai": "not_configured", "model": model,
+                "message": "The server has no OpenAI key. Add OPENAI_API_KEY in Render > Environment."}
+    try:
+        client.complete(model, [{"role": "user", "content": "Reply with the word OK."}], None)
+    except LLMUnavailable as exc:
+        detail = str(exc)
+        if "HTTP 401" in detail:
+            status, msg = "key_rejected", "OpenAI rejected the API key. Check OPENAI_API_KEY in Render > Environment."
+        elif "HTTP 429" in detail:
+            status, msg = "no_credit", ("OpenAI says the account is out of credit or over its limit. Add credit or "
+                                        "raise the limit at platform.openai.com > Billing.")
+        elif "HTTP 404" in detail or "model" in detail.lower():
+            status, msg = "model_unavailable", (f"The model '{model}' isn't available to this OpenAI key. Set AI_MODEL "
+                                                "in Render > Environment to a model your account can use.")
+        elif "network" in detail:
+            status, msg = "unreachable", "The server couldn't reach OpenAI. Try again in a minute."
+        else:
+            status, msg = "error", f"OpenAI returned an error: {detail[:160]}"
+        return {"server": "ok", "ai": status, "model": model, "message": msg,
+                "base_url": get_settings().openai_base_url}
+    return {"server": "ok", "ai": "ok", "model": model, "message": "The assistant is connected and working."}

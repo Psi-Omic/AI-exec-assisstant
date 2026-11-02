@@ -119,6 +119,21 @@ class VoiceViewModel(private val graph: AppGraph, context: Context) : ViewModel(
         _s.update { it.copy(phase = VoicePhase.Idle, partial = "", level = 0f, hint = "Tap the circle to keep talking.") }
     }
 
+    /** Morning: read out today's briefing, then listen for the plan. */
+    fun briefing() {
+        engine.cancelListening()
+        _s.update { it.copy(phase = VoicePhase.Thinking, hint = null) }
+        viewModelScope.launch {
+            try {
+                val r = io { graph.assistant.briefing() }
+                say(r.reply, thenListen = true)
+            } catch (e: Exception) {
+                val msg = (e as? AppError)?.message ?: "Good morning. I couldn't reach the server for your briefing yet."
+                say(msg, thenListen = false)
+            }
+        }
+    }
+
     private fun heard(text: String) {
         _s.update { it.copy(partial = "", level = 0f) }
         if (text.isBlank()) { listener.onError(SpeechRecognizer.ERROR_NO_MATCH); return }
@@ -154,7 +169,7 @@ private fun hasMic(context: Context) =
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit) {
+fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: Boolean = false) {
     val graph = LocalAppGraph.current
     val context = LocalContext.current
     val vm: VoiceViewModel = viewModel(factory = viewModelFactory { initializer { VoiceViewModel(graph, context.applicationContext) } })
@@ -164,10 +179,15 @@ fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit) {
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         micGranted = ok
         micDenied = !ok
-        if (ok) vm.listen()
+        if (ok && vm.state.value.phase == VoicePhase.Idle) vm.listen()
     }
-    // Start listening straight away: opening voice mode means "I want to talk".
-    LaunchedEffect(Unit) { if (micGranted) vm.listen() else askMic.launch(Manifest.permission.RECORD_AUDIO) }
+    // Start straight away: opening voice mode means "I want to talk" (or, in the morning, "brief me").
+    LaunchedEffect(Unit) {
+        if (briefing) {
+            vm.briefing()
+            if (!micGranted) askMic.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (micGranted) vm.listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.pause() }
 
     val pulse by animateFloatAsState(if (s.phase == VoicePhase.Listening) 1f + 0.35f * s.level else 1f, label = "pulse")

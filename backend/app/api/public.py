@@ -23,7 +23,7 @@ from .errors import ApiError
 router = APIRouter(include_in_schema=False)
 
 APP_NAME = "Exec Assistant"
-LAST_UPDATED = "14 October 2026"
+LAST_UPDATED = "2 November 2026"
 
 _CSS = """
 :root{--bg:#fff;--fg:#1b1b1f;--muted:#5d5e66;--line:#e2e2e8;--accent:#3d5afe;--err:#b3261e;--ok:#1b6e3a}
@@ -92,6 +92,9 @@ Singapore region. Data is encrypted in transit (HTTPS) and at rest by these prov
 <li><b>OpenAI</b> processes what is needed to answer each assistant request: your message, relevant task, calendar and
 meeting details the assistant looks up, and recent conversation. Requests are sent from our server under OpenAI's API
 terms; see OpenAI's API data usage policies for how they handle this data.</li>
+<li><b>Google Drive</b>, only if you connect Google Sheets in Settings: the app keeps a sheet in <b>your own</b>
+Drive with your tasks and a log of your conversations and changes. It can only access files it created (the
+"drive.file" permission), never the rest of your Drive. Disconnecting stops updates; the sheet stays yours.</li>
 <li><b>Google Play</b> handles payments. We receive your subscription status from Google, never your card details.</li></ul>
 
 <h2>Retention and deletion</h2>

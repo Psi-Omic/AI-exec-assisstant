@@ -73,6 +73,42 @@ class Workflows:
         parts.append("What would you like to accomplish today?")
         return "\n".join(parts)
 
+    def spoken_briefing(self, d: date) -> str:
+        """The wake-up briefing, written to be read aloud: no codes, lists or symbols."""
+        snap = PlanningService(self.db, self.user).get_today(d)
+        c = snap["counts"]
+        first = (self.user.display_name or "").split(" ")[0]
+        parts = [f"Good morning{', ' + first if first else ''}."]
+        if c["open"]:
+            parts.append(f"You have {plural(c['open'], 'open task')}"
+                         + (f", and {c['overdue']} of them {'is' if c['overdue'] == 1 else 'are'} overdue" if c["overdue"] else "")
+                         + ".")
+        else:
+            parts.append("You have no open tasks.")
+        evs = [e for e in snap["calendar"]["events"] if not e["all_day"]]
+        if evs:
+            parts.append(f"Today you have {plural(len(evs), 'meeting')}: "
+                         + ", ".join(f"{e['title']} at {e['start'][11:16]}" for e in evs[:4]) + ".")
+        elif snap["calendar"]["last_synced"] is None:
+            parts.append("I can't see your calendar yet. You can connect it in Settings.")
+        else:
+            parts.append("No meetings today.")
+        overdue_ids = {t["id"] for t in snap["overdue"]}
+        urgent = snap["overdue"] + [t for t in snap["due_within_7_days"] if t["id"] not in overdue_ids]
+
+        def when(t: dict) -> str:
+            due = date.fromisoformat(t["deadline"])
+            if t["id"] in overdue_ids:
+                return "which is overdue"
+            if due == d:
+                return "due today"
+            return "due tomorrow" if (due - d).days == 1 else f"due {due:%A}"
+
+        if urgent:
+            parts.append("Most urgent: " + "; ".join(f"{t['title']}, {when(t)}" for t in urgent[:3]) + ".")
+        parts.append("What would you like to get done today?")
+        return " ".join(parts)
+
     def start_morning(self, d: date | None = None) -> str:
         d = d or clock.now_in(self.user.timezone).date()
         text = self.morning_text(d)

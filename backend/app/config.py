@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     operator_name: str = Field("", alias="OPERATOR_NAME")  # who runs the service, shown in the policy
     contact_email: str = Field("", alias="CONTACT_EMAIL")  # privacy / support contact
 
+    # Google Sheet log: an OAuth client (type "Web application") from Google Cloud. Redirect URI must be
+    # <PUBLIC_BASE_URL>/google/callback. Only the drive.file scope is used (files this app creates).
+    google_client_id: str | None = Field(None, alias="GOOGLE_OAUTH_CLIENT_ID")
+    google_client_secret: str | None = Field(None, alias="GOOGLE_OAUTH_CLIENT_SECRET")
+
     # Comma-separated emails allowed to create accounts. Empty = anyone may sign up.
     # Set this on a personal deployment so strangers can't register and spend your AI budget.
     allowed_signup_emails: str = Field("", alias="ALLOWED_SIGNUP_EMAILS")

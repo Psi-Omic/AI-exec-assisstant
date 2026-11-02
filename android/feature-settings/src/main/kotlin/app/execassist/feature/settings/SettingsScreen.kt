@@ -31,7 +31,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,7 +44,9 @@ import app.execassist.core.LocalAppGraph
 import app.execassist.core.io
 import app.execassist.core.ui.ErrorBanner
 import app.execassist.core.ui.SectionCard
+import app.execassist.domain.AiCheck
 import app.execassist.domain.Entitlement
+import app.execassist.domain.GoogleSheetStatus
 import app.execassist.domain.UsageSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +56,7 @@ import kotlinx.coroutines.launch
 data class SettingsState(
     val prefs: Map<String, String> = emptyMap(), val entitlement: Entitlement? = null, val usage: UsageSummary? = null,
     val error: Throwable? = null, val message: String? = null, val exportJson: String? = null,
+    val sheet: GoogleSheetStatus? = null, val check: AiCheck? = null, val checking: Boolean = false,
 )
 
 class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
@@ -67,6 +72,34 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
             val u = io { graph.subscriptions.usage() }
             _s.update { it.copy(prefs = p, entitlement = e, usage = u) }
         } catch (e: Exception) { _s.update { it.copy(error = e) } }
+        refreshSheet()
+    }
+
+    fun refreshSheet() = viewModelScope.launch {
+        try { _s.update { it.copy(sheet = io { graph.account.googleStatus() }) } } catch (_: Exception) { }
+    }
+
+    fun connectSheet(open: (String) -> Unit) = viewModelScope.launch {
+        try { open(io { graph.account.googleConnectLink() }) } catch (e: Exception) { _s.update { it.copy(error = e) } }
+    }
+
+    fun syncSheet() = viewModelScope.launch {
+        try { _s.update { it.copy(sheet = io { graph.account.googleSyncNow() }, message = "Sheet updated.") } }
+        catch (e: Exception) { _s.update { it.copy(error = e) } }
+    }
+
+    fun disconnectSheet() = viewModelScope.launch {
+        try { io { graph.account.googleDisconnect() }; refreshSheet() } catch (e: Exception) { _s.update { it.copy(error = e) } }
+    }
+
+    fun checkAssistant() = viewModelScope.launch {
+        _s.update { it.copy(checking = true, check = null) }
+        try { _s.update { it.copy(check = io { graph.assistant.check() }) } }
+        catch (e: Exception) {
+            _s.update { it.copy(check = AiCheck("unreachable", "", "Couldn't reach the server: ${e.message ?: "no connection"}. " +
+                "If it's been idle it may be waking up; try again in a minute.")) }
+        }
+        _s.update { it.copy(checking = false) }
     }
 
     fun set(key: String, value: String) = viewModelScope.launch {
@@ -99,6 +132,8 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
     val vm: SettingsViewModel = viewModel(factory = viewModelFactory { initializer { SettingsViewModel(graph) } })
     val s by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // Coming back from the browser after connecting Google Sheets: show the new status.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshSheet() }
     var editing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<String?>(null) }
@@ -124,7 +159,7 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
         }
 
         SectionCard("Daily routine") {
-            listOf("morning_time" to "Morning check-in", "evening_time" to "Evening review", "work_start" to "Work starts",
+            listOf("morning_time" to "Wake-up check", "evening_time" to "Evening review", "work_start" to "Work starts",
                 "work_end" to "Work ends", "quiet_start" to "Quiet hours start", "quiet_end" to "Quiet hours end").forEach { (k, label) ->
                 PrefRow(label, s.prefs[k] ?: "") { editing = k to (s.prefs[k] ?: "") }
             }
@@ -134,7 +169,7 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
         }
 
         SectionCard("Notifications") {
-            listOf("morning_enabled" to "Morning check-in", "evening_enabled" to "Evening review",
+            listOf("morning_enabled" to "Wake-up check", "evening_enabled" to "Evening review",
                 "deadline_reminders" to "Deadline reminders", "overdue_reminders" to "Overdue reminders").forEach { (k, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f))
@@ -142,6 +177,39 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
                 }
             }
             TextButton(onClick = onRequestNotifications) { Text("Allow notifications on this phone") }
+        }
+
+        SectionCard("Google Sheets log") {
+            val sh = s.sheet
+            when {
+                sh == null -> Text("Checking…")
+                !sh.connected && !sh.available -> Text("Not set up on the server yet.")
+                !sh.connected -> {
+                    Text("Keep a Google Sheet in your Drive with all your tasks and a log of everything you tell " +
+                            "the assistant. The app can only see the sheet it creates, nothing else in your Drive.")
+                    Button(onClick = { vm.connectSheet { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {
+                        Text("Connect Google Sheets") }
+                }
+                else -> {
+                    Text("Connected" + (sh.email?.let { " as $it" } ?: "") +
+                            (sh.lastSyncedAt?.let { " · updated ${it.take(16).replace('T', ' ')}" } ?: ""))
+                    sh.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Row {
+                        sh.sheetUrl?.let { url -> TextButton(onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text("Open sheet") } }
+                        TextButton(onClick = { vm.syncSheet() }) { Text("Update now") }
+                        TextButton(onClick = { vm.disconnectSheet() }) { Text("Disconnect") }
+                    }
+                }
+            }
+        }
+
+        SectionCard("Assistant connection") {
+            Text("Not getting answers? Check that the assistant is set up and working.")
+            Button(onClick = { vm.checkAssistant() }, enabled = !s.checking) { Text(if (s.checking) "Checking…" else "Check connection") }
+            s.check?.let { c ->
+                Text(c.message, color = if (c.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            }
         }
 
         SectionCard("Voice assistant") {

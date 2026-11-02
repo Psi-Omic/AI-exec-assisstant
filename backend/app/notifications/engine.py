@@ -55,8 +55,10 @@ class NotificationEngine:
             m_at = at(today, self.user.morning_time, self.tz)
             if p["morning_enabled"] == "true" and workday and m_at <= now < m_at + PROMPT_WINDOW \
                     and not self._was_sent(f"morning:{today}"):
-                body = wf.start_morning(today) if pro_routines else wf.morning_text(today)
-                add("morning", f"morning:{today}", "Good morning", body, reply=pro_routines)
+                # Wake-up check: the app shows "I'm up" (spoken briefing via POST /ai/briefing) and "Not yet"
+                # (asks again in 15 minutes, handled on the phone).
+                add("morning", f"morning:{today}", "Good morning! Are you up?",
+                    "Tap I'm up and I'll talk you through today's tasks and meetings.")
                 if p["deadline_reminders"] == "true":
                     for t in self.db.scalars(select(Task).where(Task.user_id == self.user.id, Task.status.in_(OPEN),
                                                                 Task.deadline.in_([today, today + timedelta(days=1)]))):

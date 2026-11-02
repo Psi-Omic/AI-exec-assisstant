@@ -25,6 +25,7 @@ import androidx.work.workDataOf
 import app.execassist.app.AssistantApplication
 import app.execassist.app.MainActivity
 import app.execassist.app.R
+import app.execassist.app.VoiceActivity
 import app.execassist.core.BackgroundWork
 import app.execassist.domain.AppNotification
 import app.execassist.domain.SyncCalendarUseCase
@@ -39,7 +40,9 @@ object Notifier {
     const val CH_REMINDER = "reminders"
     const val KEY_REPLY = "reply"
     const val EXTRA_NOTIFICATION_ID = "nid"
-    private const val ID_ROUTINE = 1
+    const val ID_ROUTINE = 1
+    const val EXTRA_SNOOZES = "snoozes"
+    private const val MAX_SNOOZES = 8
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -52,9 +55,38 @@ object Notifier {
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun post(context: Context, n: AppNotification) {
+        if (n.kind == "morning") { wake(context, n.title, n.body, snoozes = 0); return }
         val channel = when (n.kind) { "morning", "evening" -> CH_ROUTINE; "meeting" -> CH_MEETING; else -> CH_REMINDER }
         val id = if (n.kind == "morning" || n.kind == "evening") ID_ROUTINE else (n.key.hashCode() and 0x0fffffff) + 100
         show(context, id, channel, n.title, n.body, n.replyEnabled, openChat = n.replyEnabled)
+    }
+
+    /**
+     * Wake-up check. "I'm up" opens voice mode, which reads out today's briefing and keeps listening.
+     * "Not yet" asks again in 15 minutes (up to 8 times), handled on the phone so it works even while offline.
+     */
+    fun wake(context: Context, title: String, body: String, snoozes: Int) {
+        if (!allowed(context)) return
+        val up = PendingIntent.getActivity(context, ID_ROUTINE, Intent(context, VoiceActivity::class.java)
+            .setAction(VoiceActivity.ACTION_VOICE).putExtra(VoiceActivity.EXTRA_BRIEFING, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(context, CH_ROUTINE)
+            .setSmallIcon(R.drawable.ic_stat_assistant)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(up)
+            .setAutoCancel(true)
+            .addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_assistant, "I'm up", up).build())
+        if (snoozes < MAX_SNOOZES) {
+            val later = PendingIntent.getBroadcast(context, ID_ROUTINE + 1, Intent(context, SnoozeReceiver::class.java)
+                .putExtra(EXTRA_SNOOZES, snoozes + 1), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_assistant, "Not yet", later).build())
+        }
+        try { NotificationManagerCompat.from(context).notify(ID_ROUTINE, b.build()) } catch (_: SecurityException) { }
     }
 
     fun show(context: Context, id: Int, channel: String, title: String, body: String, withReply: Boolean, openChat: Boolean) {
@@ -130,6 +162,27 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 "Couldn't send that - open the app to continue. (${e.message})", withReply = false, openChat = true)
             Result.success()
         }
+    }
+}
+
+/** "Not yet" on the wake-up check: ask again in 15 minutes. */
+class SnoozeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        NotificationManagerCompat.from(context).cancel(Notifier.ID_ROUTINE)
+        val n = intent.getIntExtra(Notifier.EXTRA_SNOOZES, 1)
+        WorkManager.getInstance(context).enqueueUniqueWork("wake-again", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<WakeAgainWorker>().setInitialDelay(15, TimeUnit.MINUTES)
+                .setInputData(workDataOf(Notifier.EXTRA_SNOOZES to n)).build())
+    }
+}
+
+class WakeAgainWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as AssistantApplication
+        if (!app.signedIn.value) return Result.success()
+        Notifier.wake(applicationContext, "Good morning! Up yet?", "Tap I'm up when you're ready and I'll go through today with you.",
+            inputData.getInt(Notifier.EXTRA_SNOOZES, 1))
+        return Result.success()
     }
 }
 

@@ -38,6 +38,9 @@ interface AssistantRepository {
     fun history(limit: Int = 60): List<ChatMessage>
     fun startMorning(): ChatReply
     fun startEvening(): ChatReply
+    /** Spoken wake-up briefing: open tasks, today's meetings, what's urgent. */
+    fun briefing(): ChatReply
+    fun check(): AiCheck
     /** Report an assistant reply; reason is one of offensive, harmful, inaccurate, other. */
     fun report(messageId: Long?, excerpt: String, reason: String)
 }
@@ -64,6 +67,11 @@ interface AccountRepository {
     fun updatePreferences(values: Map<String, String>): Map<String, String>
     fun exportData(): String
     fun deleteAccount(password: String): String?
+    fun googleStatus(): GoogleSheetStatus
+    /** Browser URL that starts connecting Google Sheets. */
+    fun googleConnectLink(): String
+    fun googleSyncNow(): GoogleSheetStatus
+    fun googleDisconnect()
 }
 
 interface NotificationRepository {
