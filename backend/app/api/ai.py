@@ -131,7 +131,9 @@ def check(user: User = Depends(current_user), db: Session = Depends(get_db)):
             status, msg = "model_unavailable", (f"The model '{model}' isn't available to this OpenAI key. Set AI_MODEL "
                                                 "in Render > Environment to a model your account can use.")
         elif "network" in detail:
-            status, msg = "unreachable", "The server couldn't reach OpenAI. Try again in a minute."
+            status, msg = "unreachable", (f"The server couldn't reach the AI provider at {get_settings().openai_base_url} "
+                                          f"({detail.split(':')[-1].strip()}). Check OPENAI_BASE_URL in Render, or try "
+                                          "again in a minute.")
         else:
             status, msg = "error", f"OpenAI returned an error: {detail[:160]}"
         return {"server": "ok", "ai": status, "model": model, "message": msg,

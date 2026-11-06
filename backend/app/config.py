@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # Set this on a personal deployment so strangers can't register and spend your AI budget.
     allowed_signup_emails: str = Field("", alias="ALLOWED_SIGNUP_EMAILS")
 
+    @field_validator("openai_api_key", "openai_base_url", "ai_model", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        # Values pasted into hosting dashboards often carry an invisible space or line break.
+        return v.strip() if isinstance(v, str) else v
+
     @field_validator("database_url")
     @classmethod
     def _use_psycopg3(cls, v: str) -> str:
