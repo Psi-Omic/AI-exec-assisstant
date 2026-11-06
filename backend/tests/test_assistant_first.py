@@ -193,3 +193,16 @@ def test_tool_schemas_are_portable_across_providers():
     create = next(s for s in schemas if s["function"]["name"] == "create_task")["function"]["parameters"]
     assert create["properties"]["deadline"]["type"] == "string" and "YYYY-MM-DD" in create["properties"]["deadline"]["description"]
     assert "title" in create["required"]
+    # every required field must be described (Gemini rejects "requires unspecified property")
+    def check_required(n):
+        if isinstance(n, dict):
+            for r in n.get("required", []):
+                assert r in n.get("properties", {}), r
+            for v in n.values():
+                check_required(v)
+        elif isinstance(n, list):
+            for v in n:
+                check_required(v)
+    for s in schemas:
+        check_required(s["function"]["parameters"])
+    assert create["properties"]["title"]["type"] == "string"

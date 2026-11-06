@@ -500,11 +500,13 @@ BY_NAME = {t.name: t for t in TOOLS}
 def _inline(schema: dict) -> dict:
     defs = schema.pop("$defs", {})
 
-    def walk(n):
+    def walk(n, in_properties=False):
         if isinstance(n, dict):
-            if "$ref" in n:
+            if "$ref" in n and not in_properties:
                 return walk(copy.deepcopy(defs[n["$ref"].split("/")[-1]]))
-            return {k: walk(v) for k, v in n.items() if k != "title"}
+            # "title" is schema decoration, except inside "properties", where it can be a field's name (create_task)
+            return {k: walk(v, k == "properties" and not in_properties) for k, v in n.items()
+                    if in_properties or k != "title"}
         if isinstance(n, list):
             return [walk(v) for v in n]
         return n
