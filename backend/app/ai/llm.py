@@ -53,6 +53,9 @@ class OpenAIClient:
 
     def complete(self, model: str, messages: list[dict], tools: list[dict] | None) -> LLMResult:
         body: dict = {"model": model, "messages": messages, "temperature": 0.2}
+        from ..config import get_settings
+        if get_settings().ai_reasoning_effort:
+            body["reasoning_effort"] = get_settings().ai_reasoning_effort
         if tools:
             body |= {"tools": tools, "tool_choice": "auto"}
         t0 = time.monotonic()

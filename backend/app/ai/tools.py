@@ -511,9 +511,44 @@ def _inline(schema: dict) -> dict:
     return walk(schema)
 
 
+_FORMAT_HINT = {"date": "YYYY-MM-DD", "time": "HH:MM", "date-time": "ISO 8601 date and time"}
+_DROP = {"additionalProperties", "default", "exclusiveMinimum", "exclusiveMaximum", "title", "format"}
+
+
+def _portable(n):
+    """Reduce a Pydantic JSON schema to the subset every provider accepts (OpenAI, Gemini's OpenAI-compatible
+    endpoint, Anthropic, Groq): optional fields become plain types (`anyOf [X, null]` -> X, since they're simply not
+    in `required`), and keywords some providers reject are dropped. Dates keep a hint in the description. Tool
+    arguments are still validated strictly by the Pydantic models in execute()."""
+    if isinstance(n, list):
+        return [_portable(v) for v in n]
+    if not isinstance(n, dict):
+        return n
+    if "anyOf" in n:
+        options = [o for o in n["anyOf"] if o.get("type") != "null"]
+        if len(options) == 1:
+            merged = {**{k: v for k, v in n.items() if k != "anyOf"}, **options[0]}
+            if "description" in n and "description" in options[0]:
+                merged["description"] = n["description"]
+            return _portable(merged)
+    out = {}
+    for k, v in n.items():
+        if k in _DROP:
+            continue
+        out[k] = v if k in ("properties", "enum", "required") and not isinstance(v, dict) else _portable(v)
+    if k_fmt := n.get("format"):
+        hint = _FORMAT_HINT.get(k_fmt)
+        if hint:
+            out["description"] = (out.get("description", "") + f" ({hint})").strip()
+    if "properties" in out:
+        out["properties"] = {name: _portable(s) for name, s in n["properties"].items()}
+    return out
+
+
 def openai_schemas() -> list[dict]:
     return [{"type": "function", "function": {"name": t.name, "description": t.description,
-                                              "parameters": _inline(t.args.model_json_schema())}} for t in TOOLS]
+                                              "parameters": _portable(_inline(t.args.model_json_schema()))}}
+            for t in TOOLS]
 
 
 def execute(ctx: ToolContext, name: str, raw: str | dict | None) -> dict:

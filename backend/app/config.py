@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # Use one model for every tier and purpose, overriding plans.json (e.g. a Claude model through Anthropic's
     # OpenAI-compatible endpoint: OPENAI_BASE_URL=https://api.anthropic.com/v1, AI_MODEL=claude-haiku-4-5-20251001).
     ai_model: str | None = Field(None, alias="AI_MODEL")
+    # Optional: "low"/"medium"/"high" (some models also accept "minimal"/"none"). Lower = faster, cheaper replies.
+    ai_reasoning_effort: str | None = Field(None, alias="AI_REASONING_EFFORT")
     llm_timeout_seconds: float = Field(60, alias="LLM_TIMEOUT_SECONDS")
     llm_max_tool_rounds: int = Field(8, alias="LLM_MAX_TOOL_ROUNDS")
     history_messages: int = Field(16, alias="HISTORY_MESSAGES")
@@ -74,7 +76,7 @@ class Settings(BaseSettings):
     # Set this on a personal deployment so strangers can't register and spend your AI budget.
     allowed_signup_emails: str = Field("", alias="ALLOWED_SIGNUP_EMAILS")
 
-    @field_validator("openai_api_key", "openai_base_url", "ai_model", mode="before")
+    @field_validator("openai_api_key", "openai_base_url", "ai_model", "ai_reasoning_effort", mode="before")
     @classmethod
     def _trim(cls, v):
         # Values pasted into hosting dashboards often carry an invisible space or line break.

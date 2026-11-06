@@ -173,3 +173,23 @@ def test_provider_errors_in_any_shape_are_reported(status, body, expect, monkeyp
     with pytest.raises(LLMUnavailable) as e:
         llm.OpenAIClient("k", "https://example.org/v1", 5).complete("m", [{"role": "user", "content": "hi"}], None)
     assert f"HTTP {status}" in str(e.value) and expect in str(e.value)
+
+
+def test_tool_schemas_are_portable_across_providers():
+    from app.ai.tools import openai_schemas
+    banned = {"anyOf", "additionalProperties", "default", "format", "exclusiveMinimum", "$ref", "title"}
+
+    def walk(n, path):
+        if isinstance(n, dict):
+            for k, v in n.items():
+                assert k not in banned or path.endswith("properties"), f"{k} at {path}"
+                walk(v, f"{path}/{k}")
+        elif isinstance(n, list):
+            for v in n:
+                walk(v, path)
+    schemas = openai_schemas()
+    for s in schemas:
+        walk(s["function"]["parameters"], s["function"]["name"])
+    create = next(s for s in schemas if s["function"]["name"] == "create_task")["function"]["parameters"]
+    assert create["properties"]["deadline"]["type"] == "string" and "YYYY-MM-DD" in create["properties"]["deadline"]["description"]
+    assert "title" in create["required"]
