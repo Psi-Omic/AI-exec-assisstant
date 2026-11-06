@@ -158,3 +158,18 @@ def test_ai_check_explains_problems(user, fake_llm, monkeypatch):
     monkeypatch.setattr(fake_llm, "complete", fail)
     r = user.get("/ai/check").json()
     assert r["ai"] == "key_rejected" and "OPENAI_API_KEY" in r["message"]
+
+
+@pytest.mark.parametrize("status,body,expect", [
+    (400, [{"error": {"code": 400, "message": "models/gemini-x is not found", "status": "NOT_FOUND"}}], "is not found"),
+    (429, {"error": {"message": "You exceeded your current quota"}}, "exceeded your current quota"),
+    (401, {"error": "invalid key"}, "invalid key"),
+    (502, "<html>Bad gateway</html>", "Bad gateway"),
+])
+def test_provider_errors_in_any_shape_are_reported(status, body, expect, monkeypatch):
+    from app.ai import llm
+    resp = httpx.Response(status, json=body) if not isinstance(body, str) else httpx.Response(status, text=body)
+    monkeypatch.setattr(llm.httpx, "post", lambda *a, **k: resp)
+    with pytest.raises(LLMUnavailable) as e:
+        llm.OpenAIClient("k", "https://example.org/v1", 5).complete("m", [{"role": "user", "content": "hi"}], None)
+    assert f"HTTP {status}" in str(e.value) and expect in str(e.value)

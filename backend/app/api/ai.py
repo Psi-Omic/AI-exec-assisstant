@@ -122,14 +122,17 @@ def check(user: User = Depends(current_user), db: Session = Depends(get_db)):
         client.complete(model, [{"role": "user", "content": "Reply with the word OK."}], None)
     except LLMUnavailable as exc:
         detail = str(exc)
-        if "HTTP 401" in detail:
-            status, msg = "key_rejected", "OpenAI rejected the API key. Check OPENAI_API_KEY in Render > Environment."
+        if "HTTP 401" in detail or "HTTP 403" in detail or "API key" in detail:
+            status, msg = "key_rejected", (f"The AI provider rejected the key ({detail.split(':', 1)[-1].strip()[:120]}). "
+                                           "Check OPENAI_API_KEY in Render > Environment.")
         elif "HTTP 429" in detail:
-            status, msg = "no_credit", ("OpenAI says the account is out of credit or over its limit. Add credit or "
-                                        "raise the limit at platform.openai.com > Billing.")
+            status, msg = "no_credit", (f"The AI provider says this key is out of credit or over its free limit for "
+                                        f"'{model}': {detail.split(':', 1)[-1].strip()[:160]}. Try a different AI_MODEL "
+                                        "or add credit.")
         elif "HTTP 404" in detail or "model" in detail.lower():
-            status, msg = "model_unavailable", (f"The model '{model}' isn't available to this OpenAI key. Set AI_MODEL "
-                                                "in Render > Environment to a model your account can use.")
+            status, msg = "model_unavailable", (f"The model '{model}' isn't available to this key "
+                                                f"({detail.split(':', 1)[-1].strip()[:120]}). Set AI_MODEL in Render > "
+                                                "Environment to a model your account can use.")
         elif "network" in detail:
             status, msg = "unreachable", (f"The server couldn't reach the AI provider at {get_settings().openai_base_url} "
                                           f"({detail.split(':')[-1].strip()}). Check OPENAI_BASE_URL in Render, or try "

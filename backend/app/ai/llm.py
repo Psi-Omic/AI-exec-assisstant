@@ -28,6 +28,25 @@ class LLMClient(Protocol):
     def complete(self, model: str, messages: list[dict], tools: list[dict] | None) -> LLMResult: ...
 
 
+def provider_error(r: httpx.Response) -> str:
+    """The provider's own error message, whatever shape it comes in. OpenAI sends {"error": {"message": ...}};
+    Gemini's compatible endpoint can send a list [{"error": {...}}]; others send {"error": "text"} or plain text."""
+    try:
+        body = r.json()
+    except ValueError:
+        return r.text.strip()[:200]
+    if isinstance(body, list):
+        body = body[0] if body else {}
+    if not isinstance(body, dict):
+        return str(body)[:200]
+    err = body.get("error", body)
+    if isinstance(err, dict):
+        msg = err.get("message") or err.get("status") or ""
+    else:
+        msg = err
+    return str(msg)[:200]
+
+
 class OpenAIClient:
     def __init__(self, api_key: str, base_url: str, timeout: float):
         self.api_key, self.base_url, self.timeout = api_key, base_url.rstrip("/"), timeout
@@ -44,10 +63,7 @@ class OpenAIClient:
             raise LLMUnavailable(f"network error: {type(exc).__name__}") from exc
         if r.status_code >= 400:
             # never echo the key; the provider's own error message is safe to log and helps diagnose config mistakes
-            try:
-                detail = str((r.json().get("error") or {}).get("message", ""))[:200]
-            except ValueError:
-                detail = ""
+            detail = provider_error(r)
             raise LLMUnavailable(f"provider returned HTTP {r.status_code}: {detail}".rstrip(": "))
         data = r.json()
         msg = data["choices"][0]["message"]
