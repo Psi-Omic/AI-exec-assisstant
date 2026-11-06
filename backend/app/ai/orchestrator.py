@@ -120,7 +120,8 @@ class Orchestrator:
                 res = client.complete(model, messages, schemas)
                 usage.record_llm_call(self.db, self.user, purpose, model, res.tokens_in, res.tokens_out,
                                       res.latency_ms, "ok")
-                calls = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+                calls = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]},
+                          **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                          for c in res.tool_calls]
                 self.db.add(ChatMessage(user_id=self.user.id, role="assistant", content=res.content or "",
                                         tool_calls=calls or None, visible=bool(res.content and not calls)))

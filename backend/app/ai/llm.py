@@ -71,7 +71,10 @@ class OpenAIClient:
         data = r.json()
         msg = data["choices"][0]["message"]
         usage = data.get("usage") or {}
-        calls = [{"id": c["id"], "name": c["function"]["name"], "arguments": c["function"].get("arguments") or "{}"}
+        # extra_content carries provider data that must be sent back unchanged with the call on the next request
+        # (Gemini 3's "thought_signature"; requests without it are rejected).
+        calls = [{"id": c["id"], "name": c["function"]["name"], "arguments": c["function"].get("arguments") or "{}",
+                  **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                  for c in msg.get("tool_calls") or []]
         return LLMResult(msg.get("content"), calls, int(usage.get("prompt_tokens", 0)),
                          int(usage.get("completion_tokens", 0)), data.get("model", model),

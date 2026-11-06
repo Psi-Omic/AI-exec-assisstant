@@ -206,3 +206,21 @@ def test_tool_schemas_are_portable_across_providers():
     for s in schemas:
         check_required(s["function"]["parameters"])
     assert create["properties"]["title"]["type"] == "string"
+
+
+def test_provider_extra_content_is_sent_back_with_tool_calls(user, fake_llm, monkeypatch):
+    """Gemini 3 rejects a follow-up request unless each function call carries its thought_signature back."""
+    from app.ai import llm
+    sig = {"google": {"thought_signature": "sig-123"}}
+    raw = httpx.Response(200, json={"choices": [{"message": {"content": None, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "search_tasks", "arguments": "{}"}, "extra_content": sig}]}}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 2}})
+    monkeypatch.setattr(llm.httpx, "post", lambda *a, **k: raw)
+    parsed = llm.OpenAIClient("k", "https://example.org/v1", 5).complete("m", [], None)
+    assert parsed.tool_calls[0]["extra_content"] == sig
+
+    fake_llm.push(llm.LLMResult(None, [{"id": "c1", "name": "search_tasks", "arguments": "{}", "extra_content": sig}]),
+                  say("You have no tasks."))
+    assert user.post("/ai/chat", json={"message": "what's open?"}).status_code == 200
+    sent = [m for m in fake_llm.calls[-1]["messages"] if m.get("tool_calls")]
+    assert sent and sent[-1]["tool_calls"][0]["extra_content"] == sig
