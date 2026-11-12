@@ -42,6 +42,7 @@ object Notifier {
     const val EXTRA_NOTIFICATION_ID = "nid"
     const val ID_ROUTINE = 1
     const val EXTRA_SNOOZES = "snoozes"
+    const val EXTRA_KIND = "kind"
     private const val MAX_SNOOZES = 8
 
     fun createChannels(context: Context) {
@@ -56,9 +57,48 @@ object Notifier {
 
     fun post(context: Context, n: AppNotification) {
         if (n.kind == "morning") { wake(context, n.title, n.body, snoozes = 0); return }
-        val channel = when (n.kind) { "morning", "evening" -> CH_ROUTINE; "meeting" -> CH_MEETING; else -> CH_REMINDER }
-        val id = if (n.kind == "morning" || n.kind == "evening") ID_ROUTINE else (n.key.hashCode() and 0x0fffffff) + 100
+        if (n.kind == "evening") { evening(context, n.title, n.body, snoozes = 0); return }
+        val channel = when (n.kind) { "meeting" -> CH_MEETING; else -> CH_REMINDER }
+        // A server meeting reminder shares its id with the phone's own alarm for the same meeting, so the user
+        // gets one notification (updated with the server's brief if there is one), not two.
+        val id = if (n.kind == "meeting" && n.at != null && n.subject != null) meetingId(n.subject, n.at)
+                 else (n.key.hashCode() and 0x0fffffff) + 100
         show(context, id, channel, n.title, n.body, n.replyEnabled, openChat = n.replyEnabled)
+    }
+
+    /** Same meeting -> same id, whether the reminder came from the phone's calendar or the server. */
+    fun meetingId(title: String, startIso: String): Int {
+        val minute = runCatching { OffsetDateTime.parse(startIso).toEpochSecond() / 60 }.getOrDefault(0L)
+        return (("meeting|" + title.trim().lowercase() + "|" + minute).hashCode() and 0x0fffffff) + 100
+    }
+
+    /**
+     * Evening check-in. "Let's review" opens voice mode, which recaps the day out loud and listens.
+     * "Later" asks again in 30 minutes (twice at most).
+     */
+    fun evening(context: Context, title: String, body: String, snoozes: Int) {
+        if (!allowed(context)) return
+        val go = PendingIntent.getActivity(context, ID_ROUTINE + 10, Intent(context, VoiceActivity::class.java)
+            .setAction(VoiceActivity.ACTION_VOICE).putExtra(VoiceActivity.EXTRA_BRIEFING, VoiceActivity.EVENING)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(context, CH_ROUTINE)
+            .setSmallIcon(R.drawable.ic_stat_assistant)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(go)
+            .setAutoCancel(true)
+            .addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_assistant, "Let's review", go).build())
+        if (snoozes < 2) {
+            val later = PendingIntent.getBroadcast(context, ID_ROUTINE + 11, Intent(context, SnoozeReceiver::class.java)
+                .putExtra(EXTRA_SNOOZES, snoozes + 1).putExtra(EXTRA_KIND, "evening"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_assistant, "Later", later).build())
+        }
+        try { NotificationManagerCompat.from(context).notify(ID_ROUTINE, b.build()) } catch (_: SecurityException) { }
     }
 
     /**
@@ -68,7 +108,7 @@ object Notifier {
     fun wake(context: Context, title: String, body: String, snoozes: Int) {
         if (!allowed(context)) return
         val up = PendingIntent.getActivity(context, ID_ROUTINE, Intent(context, VoiceActivity::class.java)
-            .setAction(VoiceActivity.ACTION_VOICE).putExtra(VoiceActivity.EXTRA_BRIEFING, true)
+            .setAction(VoiceActivity.ACTION_VOICE).putExtra(VoiceActivity.EXTRA_BRIEFING, VoiceActivity.MORNING)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(context, CH_ROUTINE)
@@ -101,6 +141,7 @@ object Notifier {
             .setContentText(body.lineSequence().firstOrNull() ?: body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(!withReply)
         if (withReply) {
             val input = RemoteInput.Builder(KEY_REPLY).setLabel("Reply to your assistant").build()
@@ -170,9 +211,10 @@ class SnoozeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         NotificationManagerCompat.from(context).cancel(Notifier.ID_ROUTINE)
         val n = intent.getIntExtra(Notifier.EXTRA_SNOOZES, 1)
+        val kind = intent.getStringExtra(Notifier.EXTRA_KIND) ?: "morning"
         WorkManager.getInstance(context).enqueueUniqueWork("wake-again", ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<WakeAgainWorker>().setInitialDelay(15, TimeUnit.MINUTES)
-                .setInputData(workDataOf(Notifier.EXTRA_SNOOZES to n)).build())
+            OneTimeWorkRequestBuilder<WakeAgainWorker>().setInitialDelay(if (kind == "evening") 30L else 15L, TimeUnit.MINUTES)
+                .setInputData(workDataOf(Notifier.EXTRA_SNOOZES to n, Notifier.EXTRA_KIND to kind)).build())
     }
 }
 
@@ -180,8 +222,12 @@ class WakeAgainWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val app = applicationContext as AssistantApplication
         if (!app.signedIn.value) return Result.success()
-        Notifier.wake(applicationContext, "Good morning! Up yet?", "Tap I'm up when you're ready and I'll go through today with you.",
-            inputData.getInt(Notifier.EXTRA_SNOOZES, 1))
+        val n = inputData.getInt(Notifier.EXTRA_SNOOZES, 1)
+        if (inputData.getString(Notifier.EXTRA_KIND) == "evening")
+            Notifier.evening(applicationContext, "Ready to wrap up the day?",
+                "Tap Let's review for a two-minute recap of what you finished and what's next.", n)
+        else
+            Notifier.wake(applicationContext, "Good morning! Up yet?", "Tap I'm up when you're ready and I'll go through today with you.", n)
         return Result.success()
     }
 }
@@ -207,6 +253,9 @@ class WorkScheduler(private val context: Context) : BackgroundWork {
             PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES).setConstraints(online).build())
         wm.enqueueUniquePeriodicWork("calendar", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<CalendarSyncWorker>(3, TimeUnit.HOURS).setConstraints(online).build())
+        // Works offline: re-reads the phone calendar every hour and sets an alarm before each upcoming meeting.
+        wm.enqueueUniquePeriodicWork("meeting-alarms", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<MeetingAlarmWorker>(1, TimeUnit.HOURS).build())
         wm.enqueueUniqueWork("poll-now", ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<PollWorker>().setConstraints(online).build())
         syncCalendarNow()
@@ -223,9 +272,12 @@ class WorkScheduler(private val context: Context) : BackgroundWork {
     override fun syncCalendarNow() {
         wm.enqueueUniqueWork("calendar-now", ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<CalendarSyncWorker>().setConstraints(online).build())
+        wm.enqueueUniqueWork("meeting-alarms-now", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<MeetingAlarmWorker>().build())
     }
 
     override fun cancelAll() {
-        listOf("poll", "calendar", "poll-now", "poll-next", "calendar-now").forEach { wm.cancelUniqueWork(it) }
+        listOf("poll", "calendar", "poll-now", "poll-next", "calendar-now", "meeting-alarms", "meeting-alarms-now")
+            .forEach { wm.cancelUniqueWork(it) }
+        MeetingAlarms.cancelAll(context)
     }
 }

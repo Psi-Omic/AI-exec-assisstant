@@ -30,8 +30,8 @@ class VoiceActivity : ComponentActivity() {
             finish()
             return
         }
-        val briefing = intent?.getBooleanExtra(EXTRA_BRIEFING, false) == true
-        if (briefing) NotificationManagerCompat.from(this).cancel(Notifier.ID_ROUTINE)
+        val briefing = intent?.getStringExtra(EXTRA_BRIEFING)
+        if (briefing != null) NotificationManagerCompat.from(this).cancel(Notifier.ID_ROUTINE)
         enableEdgeToEdge()
         setContent {
             AppTheme {
@@ -60,7 +60,9 @@ class VoiceActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_VOICE = "app.execassist.action.VOICE"
-        /** Start by reading out the wake-up briefing (from the morning "I'm up" notification). */
+        /** Start by reading out a briefing: [MORNING] ("I'm up") or [EVENING] ("Let's review"). */
         const val EXTRA_BRIEFING = "briefing"
+        const val MORNING = "morning"
+        const val EVENING = "evening"
     }
 }

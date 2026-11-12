@@ -47,9 +47,12 @@ class NotificationEngine:
         pro_routines = entitlements.has_feature(self.db, self.user, "ai_routines")
         wf = Workflows(self.db, self.user)
 
-        def add(kind: str, key: str, title: str, body: str, reply: bool = False):
+        def add(kind: str, key: str, title: str, body: str, reply: bool = False, at: datetime | None = None,
+                subject: str | None = None):
             if self._claim(key, kind):
-                out.append({"kind": kind, "key": key, "title": title, "body": body, "reply_enabled": reply})
+                out.append({"kind": kind, "key": key, "title": title, "body": body, "reply_enabled": reply,
+                            # meetings: start time, so the phone can merge this with its own on-device reminder
+                            "at": at.isoformat() if at else None, "subject": subject})
 
         if not quiet:
             m_at = at(today, self.user.morning_time, self.tz)
@@ -74,9 +77,10 @@ class NotificationEngine:
             e_at = at(today, self.user.evening_time, self.tz)
             if p["evening_enabled"] == "true" and workday and e_at <= now < e_at + PROMPT_WINDOW \
                     and not self._was_sent(f"evening:{today}"):
-                body = wf.start_evening(today) if pro_routines else \
-                    "Time for a quick review: mark what you finished today in the app."
-                add("evening", f"evening:{today}", "Evening review", body, reply=pro_routines)
+                # Evening check-in: the app shows "Let's review" (spoken recap via POST /ai/evening-briefing, then
+                # the assistant listens) and "Later".
+                add("evening", f"evening:{today}", "How did today go?",
+                    "Tap Let's review and I'll recap what you finished and what's left for tomorrow.")
 
             lead = int(p["meeting_reminder_minutes"])
             if lead > 0:
@@ -94,7 +98,7 @@ class NotificationEngine:
                         body = ms.generate_brief(m.id)["brief"]
                     else:
                         body = f"{m.title} at {start:%H:%M}" + (f" ({m.location})" if m.location else "")
-                    add("meeting", key, f"Meeting in {mins} min", body)
+                    add("meeting", key, f"Meeting in {mins} min", body, at=start, subject=m.title)
 
             for r in self.db.scalars(select(Reminder).where(Reminder.user_id == self.user.id, Reminder.status == "pending",
                                                             Reminder.due_at <= now)):

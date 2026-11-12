@@ -9,7 +9,8 @@ Opening messages are generated deterministically from stored data (no AI cost, n
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,10 @@ ACTIVE = {"morning", "evening", "planning"}
 
 def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 class Workflows:
@@ -104,9 +109,47 @@ class Workflows:
                 return "due today"
             return "due tomorrow" if (due - d).days == 1 else f"due {due:%A}"
 
+        leftover = [t for t in PlanningService(self.db, self.user).unfinished_for_day(d - timedelta(days=1))
+                    if t.status not in ("Completed", "Cancelled")]
+        if leftover:
+            parts.append(f"Left over from yesterday: {join([t.title for t in leftover[:3]])}.")
         if urgent:
             parts.append("Most urgent: " + "; ".join(f"{t['title']}, {when(t)}" for t in urgent[:3]) + ".")
         parts.append("What would you like to get done today?")
+        return " ".join(parts)
+
+    def spoken_evening(self, d: date) -> str:
+        """The evening check-in, written to be read aloud: what got done today, what's still open, what tomorrow holds."""
+        from datetime import datetime, time as dtime
+        from sqlalchemy import select
+        from ..models.entities import Task
+        from ..tasks.service import OPEN
+        start = datetime.combine(d, dtime.min, tzinfo=ZoneInfo(self.user.timezone))
+        done = self.db.scalars(select(Task).where(Task.user_id == self.user.id, Task.status == "Completed",
+                                                  Task.updated_at >= start)).all()
+        ps = PlanningService(self.db, self.user)
+        left = ps.unfinished_for_day(d)
+        tomorrow = d + timedelta(days=1)
+        due_tomorrow = self.db.scalars(select(Task).where(Task.user_id == self.user.id, Task.status.in_(OPEN),
+                                                          Task.deadline <= tomorrow)).all()
+        first = (self.user.display_name or "").split(" ")[0]
+        parts = [f"Good evening{', ' + first if first else ''}."]
+        if done:
+            names = [t.title for t in done[:3]]
+            parts.append(f"Today you finished {plural(len(done), 'task')}: {join(names)}"
+                         + (" and more" if len(done) > 3 else "") + ". Nice work.")
+        else:
+            parts.append("I haven't seen any tasks marked done today.")
+        if left:
+            parts.append(f"Still open from today's plan: {join([t.title for t in left[:3]])}.")
+        if due_tomorrow:
+            parts.append(f"Due by tomorrow: {join([t.title for t in due_tomorrow[:3]])}.")
+        tmr = ps.get_today(tomorrow)
+        evs = [e for e in tmr["calendar"]["events"] if not e["all_day"]]
+        if evs:
+            parts.append(f"Tomorrow starts with {evs[0]['title']} at {evs[0]['start'][11:16]}"
+                         + (f", and you have {plural(len(evs), 'meeting')} in total." if len(evs) > 1 else "."))
+        parts.append("How did today go? Tell me what you finished, what's stuck, and what should move to tomorrow.")
         return " ".join(parts)
 
     def start_morning(self, d: date | None = None) -> str:

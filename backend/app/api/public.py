@@ -93,7 +93,8 @@ Singapore region. Data is encrypted in transit (HTTPS) and at rest by these prov
 meeting details the assistant looks up, and recent conversation. Requests are sent from our server under OpenAI's API
 terms; see OpenAI's API data usage policies for how they handle this data.</li>
 <li><b>Google Drive</b>, only if you connect Google Sheets in Settings: the app keeps a sheet in <b>your own</b>
-Drive with your tasks and a log of your conversations and changes. It can only access files it created (the
+Drive with your tasks and a log of your conversations and changes. It also reads that sheet back, so edits you
+make to the Tasks tab and anything you write in its Notes tab are used by the assistant. It can only access files it created (the
 "drive.file" permission), never the rest of your Drive. Disconnecting stops updates; the sheet stays yours.</li>
 <li><b>Google Play</b> handles payments. We receive your subscription status from Google, never your card details.</li></ul>
 

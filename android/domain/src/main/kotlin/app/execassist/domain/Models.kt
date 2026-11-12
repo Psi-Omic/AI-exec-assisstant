@@ -147,7 +147,11 @@ data class PaywallText(
 
 data class PlansInfo(val products: List<ProductConfig>, val paywall: PaywallText)
 
-data class AppNotification(val kind: String, val key: String, val title: String, val body: String, val replyEnabled: Boolean)
+data class AppNotification(
+    val kind: String, val key: String, val title: String, val body: String, val replyEnabled: Boolean,
+    /** Meetings: start time (ISO) and title, so the server reminder merges with the phone's own alarm. */
+    val at: String? = null, val subject: String? = null,
+)
 
 data class PendingNotifications(val notifications: List<AppNotification>, val nextCheckAt: String)
 

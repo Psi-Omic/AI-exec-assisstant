@@ -23,6 +23,7 @@ class FakeGoogle:
     def __init__(self):
         self.calls, self.values, self.appended, self.refresh_status = [], {}, [], 200
         self.sheet_exists = True
+        self.tasks, self.notes, self.tabs = [], [], {"Tasks", "Log", "Notes"}
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         url = str(req.url)
@@ -43,7 +44,19 @@ class FakeGoogle:
             return httpx.Response(200, json={"spreadsheetId": "S1", "spreadsheetUrl": "https://docs.google.com/S1"})
         if not self.sheet_exists:
             return httpx.Response(404, json={})
+        path = urlparse(url).path
+        if req.method == "GET" and "/values:batchGet" in path:
+            return httpx.Response(200, json={"valueRanges": [{"values": [list(r) for r in self.tasks]},
+                                                             {"values": [[n] for n in self.notes]}]})
+        if req.method == "GET":
+            return httpx.Response(200, json={"sheets": [{"properties": {"title": x}} for x in sorted(self.tabs)]})
         body = json.loads(req.content or b"{}")
+        if path.endswith(":batchUpdate"):
+            for r in body["requests"]:
+                self.tabs.add(r["addSheet"]["properties"]["title"])
+            return httpx.Response(200, json={})
+        if req.method == "PUT" and path.endswith("Tasks%21A1"):
+            self.tasks = [list(r) for r in body["values"]]
         if url.endswith(":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS"):
             self.appended.extend(body["values"])
         elif req.method == "PUT":
@@ -60,6 +73,7 @@ def google(monkeypatch):
     fake = FakeGoogle()
     sheets.set_transport(httpx.MockTransport(fake))
     sheets._tokens.clear()
+    sheets._last_refresh.clear()
     monkeypatch.setattr(sheets, "RUN_INLINE", True)
     yield fake
     sheets.set_transport(None)
@@ -224,3 +238,75 @@ def test_provider_extra_content_is_sent_back_with_tool_calls(user, fake_llm, mon
     assert user.post("/ai/chat", json={"message": "what's open?"}).status_code == 200
     sent = [m for m in fake_llm.calls[-1]["messages"] if m.get("tool_calls")]
     assert sent and sent[-1]["tool_calls"][0]["extra_content"] == sig
+
+
+
+def test_sheet_edits_flow_back_into_the_app(user, client, google, fake_llm):
+    _connect(user, client)
+    user.post("/tasks", json={"title": "Draft the investor memo", "deadline": "2026-10-05", "priority": "Medium"})
+    row = google.tasks[1]
+    assert row[0] == "T-1"
+    # The person edits the sheet: marks it done, moves the deadline (typed as a date -> serial number),
+    # adds a task in a new row, and writes a note for the assistant.
+    row[3], row[5] = "done", 46301          # 46301 = 2026-10-06
+    google.tasks.append(["", "Book flights to Bangalore", "", "", "High", "2026-10-20", "", "", "", "", ""])
+    google.tasks.append(["T-1x", "", "", "", "", "", "", "", "", "", ""])  # junk ref: ignored
+    google.notes = ["Investor meetings matter more than internal ones", "I work best before noon"]
+    sheets._last_refresh.clear()
+
+    today = user.get("/today").json()   # opening the app picks up the edits
+    t1 = user.get("/tasks/T-1").json()
+    assert t1["status"] == "Completed" and t1["deadline"] == "2026-10-06"
+    titles = [t["title"] for t in user.get("/tasks", params={"include_closed": True}).json()]
+    assert "Book flights to Bangalore" in titles
+    assert [r[1] for r in google.tasks[1:]].count("Book flights to Bangalore") == 1  # written back with a ref
+    assert any(r[0].startswith("T-") and r[1] == "Book flights to Bangalore" for r in google.tasks[1:])
+
+    fake_llm.push(say("Noted."))
+    user.post("/ai/chat", json={"message": "what should I focus on?"})
+    system = fake_llm.calls[-1]["messages"][0]["content"]
+    assert "Investor meetings matter more" in system and "I work best before noon" in system
+    assert today is not None
+
+
+def test_bad_sheet_edits_are_reported_not_fatal(user, client, google):
+    _connect(user, client)
+    user.post("/tasks", json={"title": "Pay the GST invoice"})
+    google.tasks[1][3] = "someday maybe"
+    sheets._last_refresh.clear()
+    assert user.get("/today").status_code == 200
+    err = user.get("/google/status").json()["error"]
+    assert "unknown status" in err and "T-1" in err
+    assert user.get("/tasks/T-1").json()["status"] == "Not Started"
+
+
+def test_old_sheets_get_a_notes_tab(user, client, google):
+    _connect(user, client)
+    google.tabs.discard("Notes")
+    user.post("/tasks", json={"title": "x thing"})
+    sheets._last_refresh.clear()
+    user.get("/today")
+    assert "Notes" in google.tabs
+
+
+def test_evening_check_in(user):
+    from app.services import clock
+    a = user.post("/tasks", json={"title": "Write the report"}).json()
+    user.post("/tasks", json={"title": "Call the bank", "deadline": "2026-10-02"})
+    user.patch(f"/tasks/{a['id']}", json={"status": "Completed"})
+    clock.freeze(ist(2026, 10, 1, 19, 5))
+    n = [x for x in user.get("/notifications/pending").json()["notifications"] if x["kind"] == "evening"]
+    assert n and n[0]["title"] == "How did today go?"
+    text = user.post("/ai/evening-briefing").json()["reply"]
+    assert text.startswith("Good evening") and "finished 1 task: Write the report" in text
+    assert "Due by tomorrow: Call the bank" in text and "[T-" not in text
+
+
+def test_morning_mentions_yesterdays_leftovers(user):
+    from app.services import clock
+    t = user.post("/tasks", json={"title": "Draft the proposal"}).json()
+    plan = user.post("/today/plan", json={"selections": [{"task": t["ref"], "minutes": 60}]}).json()
+    user.post("/today/plan/confirm", json={"date": "2026-10-01", "blocks": plan["blocks"]})
+    clock.freeze(ist(2026, 10, 2, 8, 0))
+    text = user.post("/ai/briefing").json()["reply"]
+    assert "Left over from yesterday: Draft the proposal" in text

@@ -51,7 +51,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import app.execassist.core.AppGraph
+import app.execassist.core.ui.Brand
 import app.execassist.core.LocalAppGraph
 import app.execassist.core.io
 import app.execassist.domain.AppError
@@ -119,16 +122,17 @@ class VoiceViewModel(private val graph: AppGraph, context: Context) : ViewModel(
         _s.update { it.copy(phase = VoicePhase.Idle, partial = "", level = 0f, hint = "Tap the circle to keep talking.") }
     }
 
-    /** Morning: read out today's briefing, then listen for the plan. */
-    fun briefing() {
+    /** Read out the morning briefing (then listen for the plan) or the evening recap (then listen for the review). */
+    fun briefing(evening: Boolean = false) {
         engine.cancelListening()
         _s.update { it.copy(phase = VoicePhase.Thinking, hint = null) }
         viewModelScope.launch {
             try {
-                val r = io { graph.assistant.briefing() }
+                val r = io { if (evening) graph.assistant.eveningBriefing() else graph.assistant.briefing() }
                 say(r.reply, thenListen = true)
             } catch (e: Exception) {
-                val msg = (e as? AppError)?.message ?: "Good morning. I couldn't reach the server for your briefing yet."
+                val msg = (e as? AppError)?.message
+                    ?: "${if (evening) "Good evening" else "Good morning"}. I couldn't reach the server for your briefing yet."
                 say(msg, thenListen = false)
             }
         }
@@ -169,7 +173,7 @@ private fun hasMic(context: Context) =
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: Boolean = false) {
+fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: String? = null) {
     val graph = LocalAppGraph.current
     val context = LocalContext.current
     val vm: VoiceViewModel = viewModel(factory = viewModelFactory { initializer { VoiceViewModel(graph, context.applicationContext) } })
@@ -183,19 +187,19 @@ fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: Boolean = fal
     }
     // Start straight away: opening voice mode means "I want to talk" (or, in the morning, "brief me").
     LaunchedEffect(Unit) {
-        if (briefing) {
-            vm.briefing()
+        if (briefing != null) {
+            vm.briefing(evening = briefing == "evening")
             if (!micGranted) askMic.launch(Manifest.permission.RECORD_AUDIO)
         } else if (micGranted) vm.listen() else askMic.launch(Manifest.permission.RECORD_AUDIO)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.pause() }
 
     val pulse by animateFloatAsState(if (s.phase == VoicePhase.Listening) 1f + 0.35f * s.level else 1f, label = "pulse")
-    val orbColor = when (s.phase) {
-        VoicePhase.Listening -> MaterialTheme.colorScheme.primary
-        VoicePhase.Thinking -> MaterialTheme.colorScheme.tertiary
-        VoicePhase.Speaking -> MaterialTheme.colorScheme.secondary
-        VoicePhase.Idle -> MaterialTheme.colorScheme.surfaceVariant
+    val orbColors = when (s.phase) {
+        VoicePhase.Listening -> listOf(Brand.Indigo, Brand.Violet, Brand.Pink)
+        VoicePhase.Thinking -> listOf(Brand.Teal, Brand.Sky)
+        VoicePhase.Speaking -> listOf(Brand.Pink, Brand.Coral, Brand.Amber)
+        VoicePhase.Idle -> listOf(Brand.Indigo.copy(alpha = 0.55f), Brand.Violet.copy(alpha = 0.55f))
     }
     val status = when (s.phase) {
         VoicePhase.Listening -> "Listening…"
@@ -213,9 +217,12 @@ fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: Boolean = fal
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(s.turns.takeLast(12)) { t ->
-                Text(t.text, Modifier.fillMaxWidth(), textAlign = if (t.mine) TextAlign.End else TextAlign.Start,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (t.mine) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                Box(Modifier.fillMaxWidth(), contentAlignment = if (t.mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                    Text(t.text, Modifier.clip(MaterialTheme.shapes.medium)
+                        .background(if (t.mine) Brand.soft(Brand.Indigo) else MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
         }
         if (s.partial.isNotBlank()) {
@@ -235,7 +242,10 @@ fun VoiceScreen(onClose: () -> Unit, onType: () -> Unit, briefing: Boolean = fal
                     "or tap Type instead.", textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
             else -> {
                 Box(Modifier.padding(24.dp).size(150.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(120.dp).scale(pulse).clip(CircleShape).background(orbColor)
+                    // soft halo + gradient orb
+                    Box(Modifier.size(150.dp).scale(pulse * 1.05f).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(orbColors.first().copy(alpha = 0.35f), Color.Transparent))))
+                    Box(Modifier.size(120.dp).scale(pulse).clip(CircleShape).background(Brush.linearGradient(orbColors))
                         .clickable(enabled = micGranted) { vm.tap() })
                 }
                 Text(status, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)

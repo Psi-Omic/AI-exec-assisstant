@@ -174,12 +174,32 @@ def _rng(a1: str) -> str:
 def create_sheet(token: str, title: str) -> tuple[str, str]:
     body = {"properties": {"title": title},
             "sheets": [{"properties": {"title": "Tasks", "gridProperties": {"frozenRowCount": 1}}},
-                       {"properties": {"title": "Log", "gridProperties": {"frozenRowCount": 1}}}]}
+                       {"properties": {"title": "Log", "gridProperties": {"frozenRowCount": 1}}},
+                       {"properties": {"title": "Notes", "gridProperties": {"frozenRowCount": 1}}}]}
     data = _call(token, "POST", SHEETS, json=body)
     sid = data["spreadsheetId"]
     _call(token, "PUT", f"{SHEETS}/{sid}/values/{_rng('Log!A1')}", params={"valueInputOption": "RAW"},
           json={"values": [LOG_HEADER]})
+    _write_notes_header(token, sid)
     return sid, data.get("spreadsheetUrl") or f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+
+
+NOTES_HEADER = ["Notes for your assistant (one per row: goals, priorities, people, preferences)"]
+
+
+def _write_notes_header(token: str, sid: str) -> None:
+    _call(token, "PUT", f"{SHEETS}/{sid}/values/{_rng('Notes!A1')}", params={"valueInputOption": "RAW"},
+          json={"values": [NOTES_HEADER]})
+
+
+def _ensure_notes_tab(token: str, sid: str) -> None:
+    """Sheets made before the Notes tab existed get one added."""
+    meta = _call(token, "GET", f"{SHEETS}/{sid}", params={"fields": "sheets.properties.title"})
+    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
+    if "Notes" not in titles:
+        _call(token, "POST", f"{SHEETS}/{sid}:batchUpdate",
+              json={"requests": [{"addSheet": {"properties": {"title": "Notes", "gridProperties": {"frozenRowCount": 1}}}}]})
+        _write_notes_header(token, sid)
 
 
 # ---------------------------------------------------------------- content
@@ -245,8 +265,107 @@ def log_rows(db, user: User, since: datetime | None) -> tuple[list[list[str]], d
     return [row for _, row in items], (items[-1][0] if items else since)
 
 
+# ---------------------------------------------------------------- reading the sheet back (two-way)
+# Columns of the Tasks tab people may edit, and the task field each one maps to.
+EDITABLE = {1: "title", 3: "status", 4: "priority", 5: "deadline", 6: "estimate_minutes", 7: "percent_complete",
+            8: "next_action", 9: "blocker"}
+STATUS_WORDS = {"done": "Completed", "complete": "Completed", "finished": "Completed", "todo": "Not Started",
+                "to do": "Not Started", "open": "Not Started", "doing": "In Progress", "wip": "In Progress",
+                "started": "In Progress", "on hold": "Deferred", "later": "Deferred", "dropped": "Cancelled"}
+
+
+def _text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v).strip()
+
+
+def _parse_date(v):
+    from datetime import date as _date
+    if v in (None, ""):
+        return None
+    if isinstance(v, (int, float)):  # a date the person typed: Sheets stores days since 1899-12-30
+        return _date(1899, 12, 30) + timedelta(days=int(v))
+    s = str(v).strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y", "%b %d %Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"'{s}' isn't a date (use YYYY-MM-DD)")
+
+
+def _parse(field: str, v):
+    from ..tasks.service import PRIORITIES, STATUSES
+    s = _text(v)
+    if field == "title":
+        if not s:
+            raise ValueError("a task needs a name")
+        return s[:300]
+    if field == "status":
+        match = {x.lower(): x for x in STATUSES}.get(s.lower()) or STATUS_WORDS.get(s.lower())
+        if not match:
+            raise ValueError(f"unknown status '{s}'")
+        return match
+    if field == "priority":
+        match = {x.lower(): x for x in PRIORITIES}.get(s.lower())
+        if not match:
+            raise ValueError(f"unknown priority '{s}'")
+        return match
+    if field == "deadline":
+        return _parse_date(v)
+    if field == "estimate_minutes":
+        return int(round(float(s.lower().rstrip("h ")) * 60)) if s else None
+    if field == "percent_complete":
+        return max(0, min(100, int(float(s.rstrip("% "))))) if s else 0
+    return s or None
+
+
+def pull(db, token: str, conn: GoogleConnection, user: User) -> list[str]:
+    """Apply what the person changed in the sheet since we last wrote it. Returns problems to report."""
+    from ..tasks.service import DuplicateTask, TaskService, ToolError
+    from ..api.errors import ApiError
+
+    _ensure_notes_tab(token, conn.spreadsheet_id)
+    data = _call(token, "GET", f"{SHEETS}/{conn.spreadsheet_id}/values:batchGet",
+                 params=[("ranges", "Tasks!A1:K2000"), ("ranges", "Notes!A2:A200"),
+                         ("valueRenderOption", "UNFORMATTED_VALUE"), ("dateTimeRenderOption", "SERIAL_NUMBER")])
+    ranges = data.get("valueRanges", [{}, {}])
+    rows = ranges[0].get("values", []) if ranges else []
+    notes = [_text(r[0]) for r in (ranges[1].get("values", []) if len(ranges) > 1 else []) if r and _text(r[0])]
+    conn.notes = "\n".join(f"- {n}" for n in notes)[:3000] or None
+
+    snapshot = conn.tasks_snapshot or {}
+    svc = TaskService(db, user, actor="user")
+    problems: list[str] = []
+    for row in rows[1:]:
+        row = list(row) + [""] * (len(TASK_HEADER) - len(row))
+        ref = _text(row[0]).upper()
+        try:
+            if ref and ref in snapshot:
+                before = snapshot[ref]
+                changes = {}
+                for col, field in EDITABLE.items():
+                    if _text(row[col]) != _text(before[col] if col < len(before) else ""):
+                        changes[field] = _parse(field, row[col])
+                if changes:
+                    svc.update_task(svc.task(ref), changes, reason="Edited in Google Sheet")
+            elif not ref and _text(row[1]):
+                fields = {f: _parse(f, row[c]) for c, f in EDITABLE.items() if _text(row[c])}
+                svc.create_task(fields.pop("title"), force=True, reason="Added in Google Sheet",
+                                **{k: v for k, v in fields.items() if k in ("status", "priority", "deadline",
+                                                                            "estimate_minutes", "next_action")})
+        except (ValueError, ToolError, DuplicateTask, ApiError, LookupError) as exc:
+            label = ref or _text(row[1])[:40]
+            problems.append(f"{label}: {getattr(exc, 'message', None) or exc}")
+    db.flush()
+    return problems
+
+
 # ---------------------------------------------------------------- sync
-def sync_user(user_id: str) -> dict:
+def sync_user(user_id: str, read_back: bool = True) -> dict:
     """Bring the user's sheet up to date. Returns the connection status. Never raises."""
     db = SessionLocal()
     try:
@@ -259,13 +378,17 @@ def sync_user(user_id: str) -> dict:
             if not conn.spreadsheet_id:
                 conn.spreadsheet_id, conn.spreadsheet_url = create_sheet(token, "Exec Assistant")
                 conn.log_cursor = None
+            problems: list[str] = []
             try:
+                if read_back and conn.tasks_snapshot is not None:
+                    problems = pull(db, token, conn, user)
                 _write(db, token, conn, user)
             except FileNotFoundError:  # the user deleted the sheet: make a fresh one
                 conn.spreadsheet_id, conn.spreadsheet_url = create_sheet(token, "Exec Assistant")
-                conn.log_cursor = None
+                conn.log_cursor, conn.tasks_snapshot = None, None
                 _write(db, token, conn, user)
-            conn.last_synced_at, conn.last_error = clock.utcnow(), None
+            conn.last_synced_at = clock.utcnow()
+            conn.last_error = ("Couldn't apply some sheet edits - " + "; ".join(problems))[:300] if problems else None
         except GoogleError as exc:
             conn.last_error = str(exc)[:300]
             log.warning("google sync failed: %s", exc)
@@ -281,8 +404,10 @@ def sync_user(user_id: str) -> dict:
 def _write(db, token: str, conn: GoogleConnection, user: User) -> None:
     sid = conn.spreadsheet_id
     _call(token, "POST", f"{SHEETS}/{sid}/values/{_rng('Tasks!A:Z')}:clear", json={})
+    rows = task_rows(db, user)
     _call(token, "PUT", f"{SHEETS}/{sid}/values/{_rng('Tasks!A1')}", params={"valueInputOption": "RAW"},
-          json={"values": task_rows(db, user)})
+          json={"values": rows})
+    conn.tasks_snapshot = {r[0]: r for r in rows[1:]}
     rows, cursor = log_rows(db, user, conn.log_cursor)
     if rows:
         _call(token, "POST", f"{SHEETS}/{sid}/values/{_rng('Log!A1')}:append",
@@ -344,6 +469,19 @@ def _loop(user_id: str) -> None:
         with _lock:
             _running.discard(user_id)
             _again.discard(user_id)
+
+
+_last_refresh: dict[str, float] = {}
+REFRESH_EVERY = 120  # seconds
+
+
+def refresh(user_id: str) -> None:
+    """Before the assistant reads tasks: pick up edits made in the sheet (at most every 2 minutes)."""
+    key = str(user_id)
+    if time.monotonic() - _last_refresh.get(key, -1e9) < REFRESH_EVERY or not _connected(key):
+        return
+    _last_refresh[key] = time.monotonic()
+    sync_user(key)
 
 
 def connect(db, user: User, code: str) -> GoogleConnection:

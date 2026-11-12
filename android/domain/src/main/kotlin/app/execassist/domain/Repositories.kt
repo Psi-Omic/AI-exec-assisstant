@@ -40,6 +40,8 @@ interface AssistantRepository {
     fun startEvening(): ChatReply
     /** Spoken wake-up briefing: open tasks, today's meetings, what's urgent. */
     fun briefing(): ChatReply
+    /** Spoken evening check-in: what got done today, what's left, what tomorrow holds. */
+    fun eveningBriefing(): ChatReply
     fun check(): AiCheck
     /** Report an assistant reply; reason is one of offensive, harmful, inaccurate, other. */
     fun report(messageId: Long?, excerpt: String, reason: String)

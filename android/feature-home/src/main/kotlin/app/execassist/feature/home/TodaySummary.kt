@@ -1,13 +1,26 @@
 package app.execassist.feature.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import app.execassist.core.ui.Brand
+import app.execassist.core.ui.StatChip
+import app.execassist.core.ui.Tag
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,8 +42,8 @@ import java.time.LocalTime
 import java.time.OffsetDateTime
 
 /**
- * The top of the assistant screen: a big Talk button and a glance at today (open tasks, what's urgent, the next
- * meeting). Everything else is one tap away or simply asked for.
+ * The top of the assistant screen: a colourful hero with the greeting and a big Talk button, a quick briefing
+ * shortcut (morning briefing / evening review), coloured counts and what's urgent.
  */
 @Composable
 fun TodaySummary(
@@ -39,39 +52,74 @@ fun TodaySummary(
     onOpenTasks: () -> Unit,
     onOpenMeetings: () -> Unit,
     onOpenPlan: () -> Unit,
+    onBriefing: (evening: Boolean) -> Unit = {},
     extra: @Composable () -> Unit = {},
 ) {
     val graph = LocalAppGraph.current
     val vm: HomeViewModel = viewModel(factory = viewModelFactory { initializer { HomeViewModel(graph) } })
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { if (!s.loading) vm.refresh() }
+    val hour = LocalTime.now().hour
+    val evening = hour >= 17 || hour < 4
 
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(greeting(), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-        Button(onClick = onTalk, modifier = Modifier.padding(16.dp).fillMaxWidth().height(64.dp)) {
-            Text("Talk to your assistant", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth()) {
+        // Hero
+        Column(Modifier.fillMaxWidth().padding(16.dp).clip(MaterialTheme.shapes.large)
+            .background(if (evening) Brand.evening else Brand.hero).padding(20.dp)) {
+            Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")).uppercase(),
+                style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+            Text(greeting(), style = MaterialTheme.typography.headlineMedium, color = Color.White,
+                modifier = Modifier.padding(top = 4.dp))
+            Text(subtitle(s.today?.counts?.open, s.today?.counts?.meetings), style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.9f), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+            Box(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(50)).background(Color.White)
+                .clickable(onClick = onTalk), contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(Brand.talk))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Talk to your assistant", style = MaterialTheme.typography.titleMedium, color = Brand.Indigo)
+                }
+            }
+            Text(if (evening) "\u263D  Evening review" else "\u2600  Morning briefing",
+                style = MaterialTheme.typography.labelLarge, color = Color.White,
+                modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.2f)).clickable { onBriefing(evening) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp))
         }
         extra()
         val today = s.today
-        SectionCard("Today", action = { TextButton(onClick = onOpenPlan) { Text("Plan my day") } }) {
-            when {
-                s.loading -> Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                today == null -> {
-                    Text("Couldn't reach the server. It may be waking up; this can take up to a minute.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { vm.refresh() }) { Text("Try again") }
+        when {
+            s.loading && today == null -> SectionCard("Today") {
+                Text("Loading\u2026", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            today == null -> SectionCard("Today", accent = MaterialTheme.colorScheme.error) {
+                Text("Couldn't reach the server. It may be waking up; this can take up to a minute.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { vm.refresh() }) { Text("Try again") }
+            }
+            else -> {
+                val c = today.counts
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatChip("${c.open}", "open", Brand.Indigo, Modifier.weight(1f), onOpenTasks)
+                    StatChip("${c.overdue}", "overdue", if (c.overdue > 0) Brand.Pink else Brand.Teal, Modifier.weight(1f), onOpenTasks)
+                    StatChip("${c.meetings}", "meetings", Brand.Coral, Modifier.weight(1f), onOpenMeetings)
                 }
-                else -> {
-                    val c = today.counts
-                    Text("${c.open} open · ${c.overdue} overdue · ${c.meetings} meetings today",
-                        style = MaterialTheme.typography.bodyMedium)
-                    nextMeeting(today.events.filter { !it.allDay }.map { it.title to it.start })?.let { (title, at) ->
-                        Text("Next: $title at $at", style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary)
+                nextMeeting(today.events.filter { !it.allDay }.map { it.title to it.start })?.let { (title, at) ->
+                    SectionCard("Next meeting", accent = Brand.Coral) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(at, style = MaterialTheme.typography.titleLarge, color = Brand.Coral)
+                            Spacer(Modifier.width(14.dp))
+                            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
                     }
-                    val urgent = (today.overdue + today.dueSoon + today.inProgress + today.highPriority)
-                        .distinctBy { it.id }.take(3)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                }
+                val urgent = (today.overdue + today.dueSoon + today.inProgress + today.highPriority)
+                    .distinctBy { it.id }.take(4)
+                SectionCard("Focus today", accent = Brand.Violet,
+                    action = { TextButton(onClick = onOpenPlan) { Text("Plan my day") } }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         urgent.forEach { t -> TaskLine(t, today.overdue.any { it.id == t.id }) { onOpenTask(t.id) } }
                     }
                     if (urgent.isEmpty()) Text("Nothing urgent. Tell me what you want to get done.",
@@ -88,14 +136,37 @@ fun TodaySummary(
 
 @Composable
 private fun TaskLine(t: TaskItem, overdue: Boolean, onClick: () -> Unit) {
-    val due = when {
-        overdue -> "overdue"
-        t.deadline != null -> "due ${t.deadline}"
-        else -> t.status.lowercase()
+    val (tag, color) = when {
+        overdue -> "overdue" to Brand.Pink
+        t.deadline != null -> "due ${shortDate(t.deadline!!)}" to Brand.Amber
+        t.status == "In Progress" -> "in progress" to Brand.Sky
+        else -> t.priority.lowercase() to Brand.Violet
     }
-    Text("• ${t.title} ($due)", maxLines = 1, overflow = TextOverflow.Ellipsis,
-        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp))
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = onClick)
+        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Tag(tag, color)
+    }
+}
+
+private fun shortDate(iso: String): String = runCatching {
+    val d = LocalDate.parse(iso.take(10))
+    when (d) {
+        LocalDate.now() -> "today"
+        LocalDate.now().plusDays(1) -> "tomorrow"
+        else -> d.format(DateTimeFormatter.ofPattern("EEE d MMM"))
+    }
+}.getOrDefault(iso)
+
+private fun subtitle(open: Int?, meetings: Int?): String = when {
+    open == null -> "Here's your day at a glance."
+    open == 0 && (meetings ?: 0) == 0 -> "A clear day. What do you want to get done?"
+    else -> "${open} open task${if (open == 1) "" else "s"} and ${meetings ?: 0} meeting${if (meetings == 1) "" else "s"} today."
 }
 
 private fun greeting(): String = when (LocalTime.now().hour) {

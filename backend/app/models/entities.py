@@ -347,4 +347,6 @@ class GoogleConnection(Base):
     log_cursor: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last log row written
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(300))
+    tasks_snapshot: Mapped[dict | None] = mapped_column(JSONB)  # rows last written to the Tasks tab, by ref
+    notes: Mapped[str | None] = mapped_column(Text)  # the user's Notes tab, given to the assistant as context
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

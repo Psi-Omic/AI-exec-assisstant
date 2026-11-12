@@ -34,6 +34,8 @@ class ChatIn(BaseModel):
 @router.post("/chat")
 def chat(body: ChatIn, user: User = Depends(current_user), db: Session = Depends(get_db),
          idempotency_key: str | None = Header(None)):
+    from ..google import sheets
+    sheets.refresh(str(user.id))  # pick up edits made in the Google Sheet before the assistant reads tasks
     if idempotency_key:  # a retried send must not run the tools twice
         rec = db.scalar(select(IdempotencyRecord).where(IdempotencyRecord.user_id == user.id,
                                                         IdempotencyRecord.key == idempotency_key[:100]))
@@ -52,7 +54,9 @@ def chat(body: ChatIn, user: User = Depends(current_user), db: Session = Depends
 def briefing(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Wake-up briefing read aloud after "I'm up": open tasks, today's meetings, what's urgent. Built from stored data
     (no model call, so it works on every plan and costs nothing). Pro users continue into the morning planning routine."""
+    from ..google import sheets
     from ..services import clock
+    sheets.refresh(str(user.id))
     wf = Workflows(db, user)
     today = clock.now_in(user.timezone).date()
     text = wf.spoken_briefing(today)
@@ -60,6 +64,28 @@ def briefing(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if entitlements.has_feature(db, user, "ai_routines"):
         wf.set(wf.state(), "morning", "awaiting_goals", today, {})
         workflow = {"mode": "morning", "phase": "awaiting_goals"}
+    db.add(ChatMessage(user_id=user.id, role="assistant", content=text, visible=True))
+    db.commit()
+    return {"reply": text, "tools_used": [], "workflow": workflow}
+
+
+@router.post("/evening-briefing")
+def evening_briefing(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Evening check-in read aloud after "Let's review": what got done, what's still open, tomorrow's first meeting.
+    Built from stored data (no model call). Pro users continue into the evening review routine."""
+    from ..google import sheets
+    from ..services import clock
+    sheets.refresh(str(user.id))
+    wf = Workflows(db, user)
+    today = clock.now_in(user.timezone).date()
+    text = wf.spoken_evening(today)
+    workflow = {"mode": "idle", "phase": None}
+    if entitlements.has_feature(db, user, "ai_routines"):
+        from ..planning.service import PlanningService
+        ps = PlanningService(db, user)
+        wf.set(wf.state(), "evening", "awaiting_review", today,
+               {"review_tasks": [ps.tasks.ref(t) for t in ps.unfinished_for_day(today)]})
+        workflow = {"mode": "evening", "phase": "awaiting_review"}
     db.add(ChatMessage(user_id=user.id, role="assistant", content=text, visible=True))
     db.commit()
     return {"reply": text, "tools_used": [], "workflow": workflow}

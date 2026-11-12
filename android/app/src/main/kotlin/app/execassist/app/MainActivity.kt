@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
 private data class Tab(val route: String, val label: String)
 // Assistant-first: everything starts from the assistant; tasks, meetings and planning open from its summary card.
 private val TABS = listOf(Tab("chat", "Assistant"), Tab("settings", "Settings"))
+private val TAB_ICONS = mapOf("chat" to "\u2726", "settings" to "\u2699")
 
 @Composable
 private fun Root(openRequest: String?, consumed: () -> Unit) {
@@ -117,7 +119,8 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
         if (route != "paywall" && route != "voice") NavigationBar {
             TABS.forEach { t ->
                 NavigationBarItem(selected = route?.startsWith(t.route) == true, onClick = { nav.goTab(t.route) },
-                    icon = {}, label = { Text(t.label) })
+                    icon = { Text(TAB_ICONS[t.route] ?: "", style = MaterialTheme.typography.titleLarge) },
+                    label = { Text(t.label) })
             }
         }
     }) { padding ->
@@ -152,7 +155,13 @@ private fun Root(openRequest: String?, consumed: () -> Unit) {
                         header = {
                             TodaySummary(onTalk = { nav.navigate("voice") }, onOpenTask = { nav.navigate("task/$it") },
                                 onOpenTasks = { nav.navigate("tasks") }, onOpenMeetings = { nav.navigate("meetings") },
-                                onOpenPlan = { nav.navigate("home") }, extra = {
+                                onOpenPlan = { nav.navigate("home") },
+                                onBriefing = { evening ->
+                                    context.startActivity(Intent(context, VoiceActivity::class.java)
+                                        .setAction(VoiceActivity.ACTION_VOICE)
+                                        .putExtra(VoiceActivity.EXTRA_BRIEFING,
+                                            if (evening) VoiceActivity.EVENING else VoiceActivity.MORNING))
+                                }, extra = {
                                     if (!notificationsGranted) SectionCard("Morning wake-up") {
                                         Text("Allow notifications so I can check in when you wake up and remind you " +
                                                 "of meetings and deadlines.")

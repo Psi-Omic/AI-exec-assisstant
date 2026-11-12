@@ -1,5 +1,7 @@
 package app.execassist.core.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,8 +25,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.execassist.domain.AppError
 
 @Composable
@@ -31,11 +41,15 @@ fun Loading(modifier: Modifier = Modifier) {
 
 @Composable
 fun SectionCard(title: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null,
-                content: @Composable () -> Unit) {
+                accent: Color = MaterialTheme.colorScheme.primary, content: @Composable () -> Unit) {
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
+                Spacer(Modifier.width(10.dp))
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f))
                 action?.invoke()
@@ -71,7 +85,45 @@ fun ErrorBanner(error: Throwable?, onDismiss: () -> Unit, onUpgrade: (() -> Unit
 
 @Composable
 fun ProBadge() {
-    AssistChip(onClick = {}, label = { Text("Pro") }, enabled = false)
+    Text("PRO", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Brand.talk).padding(horizontal = 8.dp, vertical = 3.dp))
+}
+
+/** A big gradient pill button (the "Talk to your assistant" button). */
+@Composable
+fun GradientButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, brush: Brush = Brand.talk,
+                   leading: String? = null) {
+    Box(modifier.fillMaxWidth().height(64.dp).shadow(10.dp, RoundedCornerShape(50), spotColor = Brand.Violet)
+        .clip(RoundedCornerShape(50)).background(brush).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center) { Text(leading, color = Color.White, fontSize = 16.sp) }
+                Spacer(Modifier.width(12.dp))
+            }
+            Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+/** A coloured number tile: "3 / open", "1 / overdue". */
+@Composable
+fun StatChip(value: String, label: String, color: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    Column(modifier.clip(MaterialTheme.shapes.medium).background(Brand.soft(color))
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(value, style = MaterialTheme.typography.headlineSmall, color = color, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Small rounded tag, e.g. "overdue", "due Fri", "High". */
+@Composable
+fun Tag(text: String, color: Color) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Brand.soft(color))
+            .padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
 @Composable

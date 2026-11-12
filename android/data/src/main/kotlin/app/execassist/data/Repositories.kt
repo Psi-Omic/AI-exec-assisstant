@@ -89,6 +89,7 @@ class AssistantRepositoryImpl(private val api: ApiClient) : AssistantRepository 
     override fun startMorning() = Mapper.chatReply(J(api.post("/ai/morning-plan")))
     override fun startEvening() = Mapper.chatReply(J(api.post("/ai/evening-review")))
     override fun briefing() = Mapper.chatReply(J(api.post("/ai/briefing")))
+    override fun eveningBriefing() = Mapper.chatReply(J(api.post("/ai/evening-briefing")))
     override fun check(): AiCheck = J(api.get("/ai/check")).let { AiCheck(it.str("ai"), it.str("model"), it.str("message")) }
     override fun report(messageId: Long?, excerpt: String, reason: String) {
         api.post("/ai/report", mapOf("reason" to reason, "excerpt" to excerpt.take(1000),
@@ -174,7 +175,8 @@ class NotificationRepositoryImpl(private val api: ApiClient) : NotificationRepos
     override fun pending(): PendingNotifications {
         val j = J(api.get("/notifications/pending"))
         return PendingNotifications(j.list("notifications").map {
-            AppNotification(it.str("kind"), it.str("key"), it.str("title"), it.str("body"), it.b("reply_enabled")) },
+            AppNotification(it.str("kind"), it.str("key"), it.str("title"), it.str("body"), it.b("reply_enabled"),
+                it.s("at"), it.s("subject")) },
             j.str("next_check_at"))
     }
 }

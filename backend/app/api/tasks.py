@@ -266,6 +266,8 @@ def delete_subtask(subtask_id: str, user: User = Depends(current_user), db: Sess
 # -------------------------------------------------------- today / planning
 @router.get("/today")
 def today(date_: date | None = Query(None, alias="date"), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..google import sheets
+    sheets.refresh(str(user.id))  # edits made in the Google Sheet show up in the app
     return PlanningService(db, user).get_today(date_)
 
 

@@ -1,5 +1,14 @@
 package app.execassist.feature.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import app.execassist.core.ui.Brand
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,12 +152,16 @@ fun ChatScreen(startRoutine: String?, onOpenPaywall: () -> Unit, onOpenVoice: ()
             items(s.messages, key = { it.id }) { m -> Bubble(m, onReport = { reporting = m }) }
         }
         if (s.sending) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(input, { input = it }, placeholder = { Text("Message your assistant") }, modifier = Modifier.weight(1f),
-                maxLines = 5)
-            if (input.isBlank()) Button(onClick = onOpenVoice, enabled = !s.sending, modifier = Modifier.padding(start = 8.dp)) { Text("Talk") }
-            else Button(onClick = { vm.send(input); input = "" }, enabled = !s.sending,
-                modifier = Modifier.padding(start = 8.dp)) { Text("Send") }
+                maxLines = 5, shape = RoundedCornerShape(28.dp))
+            val talk = input.isBlank()
+            Box(Modifier.padding(start = 10.dp).size(54.dp).clip(CircleShape)
+                .background(if (s.sending) Brush.horizontalGradient(listOf(Color.Gray, Color.Gray)) else Brand.talk)
+                .clickable(enabled = !s.sending) { if (talk) onOpenVoice() else { vm.send(input); input = "" } },
+                contentAlignment = Alignment.Center) {
+                Text(if (talk) "\uD83C\uDF99" else "\u27A4", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
         }
     }
 }
@@ -158,9 +171,12 @@ private fun Bubble(m: ChatMessage, onReport: () -> Unit) {
     val mine = m.role == "user"
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-            Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 320.dp)) {
-                Text(m.content, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+            val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
+                bottomStart = if (mine) 20.dp else 6.dp, bottomEnd = if (mine) 6.dp else 20.dp)
+            Box(Modifier.widthIn(max = 320.dp).clip(shape)
+                .then(if (mine) Modifier.background(Brand.talk) else Modifier.background(MaterialTheme.colorScheme.surface))) {
+                Text(m.content, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = if (mine) Color.White else MaterialTheme.colorScheme.onSurface)
             }
             // Google Play requires a way to report AI-generated content from inside the app.
             if (!mine) TextButton(onClick = onReport) {
