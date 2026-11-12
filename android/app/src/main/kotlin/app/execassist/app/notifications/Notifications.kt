@@ -61,7 +61,9 @@ object Notifier {
         val channel = when (n.kind) { "meeting" -> CH_MEETING; else -> CH_REMINDER }
         // A server meeting reminder shares its id with the phone's own alarm for the same meeting, so the user
         // gets one notification (updated with the server's brief if there is one), not two.
-        val id = if (n.kind == "meeting" && n.at != null && n.subject != null) meetingId(n.subject, n.at)
+        val subject = n.subject
+        val at = n.at
+        val id = if (n.kind == "meeting" && at != null && subject != null) meetingId(subject, at)
                  else (n.key.hashCode() and 0x0fffffff) + 100
         show(context, id, channel, n.title, n.body, n.replyEnabled, openChat = n.replyEnabled)
     }
