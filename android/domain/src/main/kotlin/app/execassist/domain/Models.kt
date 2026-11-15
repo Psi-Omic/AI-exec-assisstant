@@ -153,7 +153,11 @@ data class AppNotification(
     val at: String? = null, val subject: String? = null,
 )
 
-data class PendingNotifications(val notifications: List<AppNotification>, val nextCheckAt: String)
+data class PendingNotifications(
+    val notifications: List<AppNotification>, val nextCheckAt: String,
+    /** Exact times (ISO) of the next morning / evening check-ins; the phone sets alarms for them. */
+    val morningAt: String? = null, val eveningAt: String? = null,
+)
 
 data class DeviceEvent(
     val eventId: String, val title: String, val start: String, val end: String, val allDay: Boolean, val busy: Boolean,

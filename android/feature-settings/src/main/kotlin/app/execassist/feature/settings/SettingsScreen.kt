@@ -170,6 +170,7 @@ fun SettingsScreen(onOpenPaywall: () -> Unit, onConnectCalendar: () -> Unit, cal
 
         SectionCard("Notifications") {
             listOf("morning_enabled" to "Wake-up check", "evening_enabled" to "Evening review",
+                "checkins_every_day" to "Check-ins on weekends too",
                 "deadline_reminders" to "Deadline reminders", "overdue_reminders" to "Overdue reminders").forEach { (k, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f))

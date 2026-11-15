@@ -56,6 +56,11 @@ object Notifier {
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun post(context: Context, n: AppNotification) {
+        // Skip a check-in the phone's own alarm already showed today.
+        if (n.kind == "morning" || n.kind == "evening") {
+            if (RoutineAlarms.alreadyShown(context, n.kind)) return
+            RoutineAlarms.markShown(context, n.kind)
+        }
         if (n.kind == "morning") { wake(context, n.title, n.body, snoozes = 0); return }
         if (n.kind == "evening") { evening(context, n.title, n.body, snoozes = 0); return }
         val channel = when (n.kind) { "meeting" -> CH_MEETING; else -> CH_REMINDER }
@@ -165,6 +170,7 @@ class PollWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val pending = app.notifications.pending()
             pending.notifications.forEach { Notifier.post(applicationContext, it) }
             WorkScheduler(applicationContext).scheduleNextCheck(pending.nextCheckAt)
+            RoutineAlarms.schedule(applicationContext, pending.morningAt, pending.eveningAt)
             Result.success()
         } catch (e: Exception) {
             Result.retry()
@@ -263,6 +269,11 @@ class WorkScheduler(private val context: Context) : BackgroundWork {
         syncCalendarNow()
     }
 
+    fun pollNow() {
+        wm.enqueueUniqueWork("poll-now", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<PollWorker>().setConstraints(online).build())
+    }
+
     /** One-shot poll at the moment the server says something may be due (morning time, meeting lead time, ...). */
     fun scheduleNextCheck(iso: String) {
         val delay = runCatching { Duration.between(OffsetDateTime.now(), OffsetDateTime.parse(iso)) }.getOrNull() ?: return
@@ -281,5 +292,6 @@ class WorkScheduler(private val context: Context) : BackgroundWork {
         listOf("poll", "calendar", "poll-now", "poll-next", "calendar-now", "meeting-alarms", "meeting-alarms-now")
             .forEach { wm.cancelUniqueWork(it) }
         MeetingAlarms.cancelAll(context)
+        RoutineAlarms.cancelAll(context)
     }
 }

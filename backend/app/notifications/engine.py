@@ -43,7 +43,7 @@ class NotificationEngine:
         today = now.date()
         out: list[dict] = []
         quiet = in_quiet_hours(now, p["quiet_start"], p["quiet_end"])
-        workday = preferences.is_workday(self.user, today)
+        workday = self._checkin_day(today, p)
         pro_routines = entitlements.has_feature(self.db, self.user, "ai_routines")
         wf = Workflows(self.db, self.user)
 
@@ -105,14 +105,35 @@ class NotificationEngine:
                 add("reminder", f"reminder:{r.id}", "Reminder", r.message)
                 r.status = "sent"
         self.db.flush()
-        return {"notifications": out, "next_check_at": self.next_check(now).isoformat()}
+        return {"notifications": out, "next_check_at": self.next_check(now).isoformat(),
+                # exact times of the next check-ins: the phone sets its own alarms for these, so the check-in
+                # appears on time even if background work is delayed or the server is asleep
+                "routines": {k: (t.isoformat() if t else None) for k, t in self.next_routines(now, p).items()}}
+
+    def _checkin_day(self, d, p) -> bool:
+        return p.get("checkins_every_day", "true") == "true" or preferences.is_workday(self.user, d)
+
+    def next_routines(self, now: datetime, p: dict) -> dict:
+        out = {}
+        for kind, hhmm in (("morning", self.user.morning_time), ("evening", self.user.evening_time)):
+            out[kind] = None
+            if p[f"{kind}_enabled"] != "true":
+                continue
+            for offset in range(8):
+                d = now.date() + timedelta(days=offset)
+                t = at(d, hhmm, self.tz)
+                if t > now and self._checkin_day(d, p) and not in_quiet_hours(t, p["quiet_start"], p["quiet_end"]) \
+                        and not self._was_sent(f"{kind}:{d}"):
+                    out[kind] = t
+                    break
+        return out
 
     def next_check(self, now: datetime) -> datetime:
         p = preferences.all_prefs(self.user)
         cands = []
         for offset in range(8):
             d = now.date() + timedelta(days=offset)
-            if not preferences.is_workday(self.user, d):
+            if not self._checkin_day(d, p):
                 continue
             for kind, hhmm in (("morning", self.user.morning_time), ("evening", self.user.evening_time)):
                 t = at(d, hhmm, self.tz)

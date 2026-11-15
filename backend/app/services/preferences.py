@@ -19,6 +19,8 @@ PLANNING_DEFAULTS = {
 NOTIFICATION_DEFAULTS = {
     "quiet_start": "22:00", "quiet_end": "07:00", "morning_enabled": "true", "evening_enabled": "true",
     "meeting_reminder_minutes": "20", "deadline_reminders": "true", "overdue_reminders": "false",
+    # morning/evening check-ins on every day, not only work days (it's a personal assistant too)
+    "checkins_every_day": "true",
 }
 TYPES = {
     "timezone": "tz", "morning_time": "hhmm", "evening_time": "hhmm",
@@ -26,6 +28,7 @@ TYPES = {
     "meeting_buffer_minutes": "int:0:60", "break_minutes": "int:0:60", "min_block_minutes": "int:5:240",
     "planning_buffer_ratio": "float:0:0.8",
     "quiet_start": "hhmm", "quiet_end": "hhmm", "morning_enabled": "bool", "evening_enabled": "bool",
+    "checkins_every_day": "bool",
     "meeting_reminder_minutes": "int:0:240", "deadline_reminders": "bool", "overdue_reminders": "bool",
 }
 USER_COLUMNS = {"timezone", "morning_time", "evening_time"}

@@ -36,6 +36,9 @@
         <receiver
             android:name=".notifications.MeetingAlarmReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".notifications.RoutineAlarmReceiver"
+            android:exported="false" />
 
         <!-- Voice mode window: assistant gesture, "Talk" shortcut, assist requests -->
         <activity

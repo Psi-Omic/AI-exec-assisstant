@@ -146,7 +146,7 @@ class AccountRepositoryImpl(private val api: ApiClient, private val tokens: Toke
     override fun updatePreferences(values: Map<String, String>): Map<String, String> {
         val top = setOf("timezone", "morning_time", "evening_time")
         val notif = setOf("quiet_start", "quiet_end", "morning_enabled", "evening_enabled", "meeting_reminder_minutes",
-            "deadline_reminders", "overdue_reminders")
+            "deadline_reminders", "overdue_reminders", "checkins_every_day")
         val body = LinkedHashMap<String, Any?>()
         values.filterKeys { it in top }.forEach { (k, v) -> body[k] = v }
         values.filterKeys { it in notif }.takeIf { it.isNotEmpty() }?.let { body["notification_preferences"] = it }
@@ -177,7 +177,7 @@ class NotificationRepositoryImpl(private val api: ApiClient) : NotificationRepos
         return PendingNotifications(j.list("notifications").map {
             AppNotification(it.str("kind"), it.str("key"), it.str("title"), it.str("body"), it.b("reply_enabled"),
                 it.s("at"), it.s("subject")) },
-            j.str("next_check_at"))
+            j.str("next_check_at"), j.obj("routines")?.s("morning"), j.obj("routines")?.s("evening"))
     }
 }
 

@@ -310,3 +310,18 @@ def test_morning_mentions_yesterdays_leftovers(user):
     clock.freeze(ist(2026, 10, 2, 8, 0))
     text = user.post("/ai/briefing").json()["reply"]
     assert "Left over from yesterday: Draft the proposal" in text
+
+
+def test_check_ins_happen_on_weekends_and_report_next_times(user):
+    from app.services import clock
+    clock.freeze(ist(2026, 10, 3, 7, 0))  # a Saturday, before the morning check-in
+    r = user.get("/notifications/pending").json()
+    assert r["routines"]["morning"].startswith("2026-10-03T08:00")
+    assert r["routines"]["evening"].startswith("2026-10-03T19:00")
+    clock.freeze(ist(2026, 10, 3, 8, 5))
+    kinds = [n["kind"] for n in user.get("/notifications/pending").json()["notifications"]]
+    assert "morning" in kinds
+    # can be switched back to work days only
+    assert user.post("/notifications/preferences", json={"checkins_every_day": "false"}).status_code == 200
+    clock.freeze(ist(2026, 10, 3, 19, 5))
+    assert "evening" not in [n["kind"] for n in user.get("/notifications/pending").json()["notifications"]]
